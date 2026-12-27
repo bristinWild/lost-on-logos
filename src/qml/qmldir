@@ -1,0 +1,2 @@
+module com.logos.module.lost_on_logos
+singleton Ui 1.0 Ui.qml
