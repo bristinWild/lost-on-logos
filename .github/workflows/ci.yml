@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    name: engine and app tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt and tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qt6-base-dev qt6-declarative-dev qt6-remoteobjects-dev qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtqml qml6-module-qtqml-workerscript nlohmann-json3-dev zlib1g-dev fonts-noto-cjk
+          pip install --break-system-packages osmium
+      - name: Engine
+        run: CXXFLAGS="-Wall -Wextra -Werror" ./scripts/test-core.sh
+      - name: Engine, with memory checks
+        run: |
+          rm -rf build/core
+          BUILD_TYPE=Debug CXXFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all" ./scripts/test-core.sh
+      - name: App, against the real osm library
+        run: |
+          ./scripts/get-test-data.sh
+          mkdir -p shots
+          SHOTS=$PWD/shots OSM_LIB=$PWD/build/data/liblogos_osm.so MAP_FILE=$PWD/build/data/map.osm.pbf ./scripts/test-app.sh
+      # The Logos testnet, a storage node and Geofabrik: informative, since any
+      # of them can be down without this app being broken.
+      - name: Live download
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        run: |
+          LIVE_REGION=china/henan SHOTS=$PWD/shots OSM_LIB=$PWD/build/data/liblogos_osm.so MAP_FILE=/dev/null ./scripts/test-app.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+
+  module:
+    name: Basecamp package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://cache.nix.logos.co/public
+            extra-trusted-public-keys = public:zaDAOkd+E3cQyFm9J7qejQYd9HoLJc1SJvnk68hNWeI=
+      - name: Build
+        run: |
+          for i in 1 2 3; do
+            nix build -L .#lgx-portable --fallback && exit 0
+            echo "build attempt $i failed, retrying"; sleep 20
+          done
+          exit 1
+      - name: Collect
+        run: |
+          mkdir -p dist
+          cp "$(find -L result -name '*.lgx' | head -n1)" "dist/lost_on_logos-$(jq -r .version metadata.json)-${{ matrix.os }}.lgx"
+          tar -tzf dist/*.lgx | head -60
+          cp flake.lock dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.os }}
+          path: dist
