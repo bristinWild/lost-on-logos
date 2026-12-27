@@ -1,0 +1,535 @@
+#include "lost_on_logos_backend.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QPointer>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QTimer>
+#include <QUrl>
+
+#include "logos_sdk.h" // LogosModules, behind modules(): the typed osm wrapper
+
+#include "lol_core/game.h"
+#include "lol_core/pack.h"
+#include "lol_core/pbf.h"
+
+#ifndef LOST_ON_LOGOS_VERSION
+#define LOST_ON_LOGOS_VERSION "dev"
+#endif
+
+namespace {
+
+// The osm registry on the Logos testnet (logos-osm README, "Deployed on the
+// public LEZ testnet"). LOST_ON_LOGOS_REGISTRY overrides it after a redeploy.
+const char *kRegistry = "e5f426063b8c8092fecb95f6459cbe728df5879574245bcca252cb1ce5842ca0";
+const char *kSession = "lost_on_logos"; // our own session: osm_app keeps its settings
+
+void log(const QString &s) { std::cerr << "[lost_on_logos] " << s.toStdString() << std::endl; }
+
+QString compact(const QJsonObject &o) { return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)); }
+QString compact(const QJsonArray &a) { return QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact)); }
+QString error(const QString &message) { return compact(QJsonObject{{"error", message}}); }
+
+QString idFor(const QString &region) {
+  QString id = region.toLower();
+  id.replace(QRegularExpression(QStringLiteral("[^a-z0-9]+")), QStringLiteral("_"));
+  return id.left(80);
+}
+
+QString today() { return QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-dd")); }
+
+QString versionText(const QJsonValue &v) {
+  if (v.isString()) return v.toString();
+  return v.isDouble() ? QString::number(qint64(v.toDouble())) : QString();
+}
+
+} // namespace
+
+LostOnLogosBackend::LostOnLogosBackend() {
+  setAppVersion(QStringLiteral(LOST_ON_LOGOS_VERSION));
+  m_poll = new QTimer(this);
+  m_poll->setInterval(1000);
+  m_poll->setSingleShot(true);
+  QObject::connect(m_poll, &QTimer::timeout, this, [this] { pollFetch(); });
+  m_stats = readJson(dataDir() + QStringLiteral("/stats.json"));
+  publishPacks();
+}
+
+LostOnLogosBackend::~LostOnLogosBackend() {
+  m_cancel = true;
+  if (m_builder.joinable()) m_builder.join();
+}
+
+void LostOnLogosBackend::onContextReady() {
+  // Not from inside the host's callback: the first osm call may load a module.
+  QTimer::singleShot(0, this, [this] { refreshRegions(); });
+}
+
+// ── The osm module ──────────────────────────────────────────────────────────
+
+void LostOnLogosBackend::osm(const QString &op, QJsonObject args, OsmDone done) {
+  args.insert(QStringLiteral("session"), QString::fromLatin1(kSession));
+  QPointer<LostOnLogosBackend> self(this);
+  modules().osm.invokeOpJsonAsync(op, compact(args), [self, op, done](QString reply) {
+    if (!self) return;
+    const QJsonObject o = QJsonDocument::fromJson(reply.toUtf8()).object();
+    if (o.value(QStringLiteral("ok")).toBool()) {
+      done(o.value(QStringLiteral("result")).toObject(), {});
+      return;
+    }
+    QString e = o.value(QStringLiteral("error")).toString();
+    if (e.isEmpty()) e = QStringLiteral("the OSM module did not answer");
+    log(op + QStringLiteral(": ") + e);
+    done({}, e);
+  });
+}
+
+void LostOnLogosBackend::withSession(std::function<void(const QString &)> then) {
+  if (m_sessionOpen) { then({}); return; }
+  const QString dir = dataDir() + QStringLiteral("/osm");
+  QDir().mkpath(dir);
+  QJsonObject args{{"state_path", dir + QStringLiteral("/state.json")},
+                   {"cache_dir", dir + QStringLiteral("/maps")},
+                   {"program_account_hex", qEnvironmentVariable("LOST_ON_LOGOS_REGISTRY", QString::fromLatin1(kRegistry))}};
+  if (qEnvironmentVariableIsSet("LOST_ON_LOGOS_STORAGE")) args.insert("storage_url", qEnvironmentVariable("LOST_ON_LOGOS_STORAGE"));
+  if (qEnvironmentVariableIsSet("LOST_ON_LOGOS_GEOFABRIK")) args.insert("geofabrik_url", qEnvironmentVariable("LOST_ON_LOGOS_GEOFABRIK"));
+  osm(QStringLiteral("open"), args, [this, then](const QJsonObject &, const QString &e) {
+    m_sessionOpen = e.isEmpty();
+    then(e);
+  });
+}
+
+QString LostOnLogosBackend::refreshRegions() {
+  if (m_loadingRegions) return {};
+  m_loadingRegions = true;
+  setRegionsState(QStringLiteral("loading"));
+  osm(QStringLiteral("regions"), {}, [this](const QJsonObject &r, const QString &e) {
+    if (!e.isEmpty()) {
+      m_loadingRegions = false;
+      setRegionsState(e);
+      return;
+    }
+    QJsonArray list;
+    for (const auto &v : r.value(QStringLiteral("regions")).toArray()) {
+      const QJsonObject o = v.toObject();
+      list.append(QJsonObject{{"path", o.value("path")}, {"name", o.value("name")}, {"parent", o.value("parent")}, {"url", o.value("pbf_url")}});
+    }
+    m_regions = list;
+    publishRegions();
+    withSession([this](const QString &e2) {
+      if (e2.isEmpty()) { loadStatuses(0); return; }
+      m_loadingRegions = false;
+      setRegionsState(e2);
+    });
+  });
+  return {};
+}
+
+// The registry, a dozen regions at a time: each call must answer within the
+// module call timeout even on a slow connection.
+void LostOnLogosBackend::loadStatuses(int from) {
+  constexpr int kStep = 12;
+  if (from >= m_regions.size()) {
+    m_loadingRegions = false;
+    setRegionsState(QStringLiteral("ready"));
+    loadSizes();
+    return;
+  }
+  QStringList paths;
+  for (int i = from; i < std::min<int>(from + kStep, int(m_regions.size())); ++i)
+    paths << m_regions.at(i).toObject().value("path").toString();
+  osm(QStringLiteral("lookup_bulk"), {{"regions", paths.join(',')}}, [this, from](const QJsonObject &r, const QString &e) {
+    const QJsonObject statuses = r.value(QStringLiteral("statuses")).toObject();
+    if (!e.isEmpty() || (!statuses.isEmpty() && r.value(QStringLiteral("error_count")).toInt() >= statuses.size())) {
+      // Offline or no testnet: the list still works, maps come from Geofabrik.
+      m_loadingRegions = false;
+      setRegionsState(QStringLiteral("could not read the registry on the Logos testnet"));
+      loadSizes();
+      return;
+    }
+    for (int i = 0; i < m_regions.size(); ++i) {
+      QJsonObject o = m_regions.at(i).toObject();
+      const QJsonObject s = statuses.value(o.value("path").toString()).toObject();
+      if (s.isEmpty()) continue;
+      o.insert("registered", s.value("registered").toBool());
+      o.insert("version", versionText(s.value("latest")));
+      m_regions.replace(i, o);
+    }
+    publishRegions();
+    loadStatuses(from + kStep);
+  });
+}
+
+void LostOnLogosBackend::loadSizes() {
+  osm(QStringLiteral("sizes"), {}, [this](const QJsonObject &r, const QString &e) {
+    if (!e.isEmpty()) return; // sizes are a courtesy
+    const QJsonObject sizes = r.value(QStringLiteral("sizes")).toObject();
+    for (int i = 0; i < m_regions.size(); ++i) {
+      QJsonObject o = m_regions.at(i).toObject();
+      const QJsonValue v = sizes.value(o.value("path").toString());
+      const double n = v.isObject() ? v.toObject().value("bytes").toDouble() : v.toDouble();
+      if (n > 0) o.insert("size", n), m_regions.replace(i, o);
+    }
+    publishRegions();
+  });
+}
+
+void LostOnLogosBackend::publishRegions() {
+  QJsonArray out;
+  for (const auto &v : m_regions) {
+    QJsonObject o = v.toObject();
+    o.insert("installed", QFile::exists(packDir(idFor(o.value("path").toString())) + QStringLiteral("/pack.json")));
+    out.append(o);
+  }
+  setRegionsJson(compact(out));
+}
+
+// ── Getting a map ───────────────────────────────────────────────────────────
+//
+//   registry → checksum and CID → Logos Storage ─┐
+//        └─ not there / not registered:          ├→ build the pack
+//           Geofabrik's own checksum → Geofabrik ┘
+//
+// Every download goes through the osm module, which refuses bytes that don't
+// match the checksum.
+
+void LostOnLogosBackend::beginJob(const QString &region, const QString &name) {
+  const int serial = m_job.serial + 1;
+  m_job = Job();
+  m_job.active = true, m_job.serial = serial, m_job.region = region, m_job.name = name;
+  m_cancel = false;
+}
+
+void LostOnLogosBackend::setStep(const QString &step, double progress, const QString &detail) {
+  setJobJson(compact(QJsonObject{{"active", true}, {"name", m_job.name}, {"step", step}, {"progress", progress}, {"detail", detail}}));
+}
+
+void LostOnLogosBackend::failJob(const QString &message) {
+  m_poll->stop();
+  if (m_job.ownFile && !m_job.file.isEmpty()) QFile::remove(m_job.file);
+  m_job.active = false;
+  if (!message.isEmpty()) log(m_job.name + QStringLiteral(": ") + message);
+  setJobJson(compact(QJsonObject{{"active", false}, {"name", m_job.name}, {"error", message}}));
+}
+
+QString LostOnLogosBackend::getRegion(QString path) {
+  if (m_job.active) return QStringLiteral("Another map is being prepared. Wait for it or cancel it first.");
+  for (const auto &v : m_regions) {
+    const QJsonObject o = v.toObject();
+    if (o.value("path").toString() != path) continue;
+    beginJob(path, o.value("name").toString());
+    setStep(QStringLiteral("Looking it up on Logos"));
+    const int serial = m_job.serial;
+    withSession([this, serial](const QString &e) {
+      if (serial != m_job.serial || !m_job.active) return;
+      if (e.isEmpty()) lookUp();
+      else failJob(e);
+    });
+    return {};
+  }
+  return QStringLiteral("Unknown region.");
+}
+
+void LostOnLogosBackend::lookUp() {
+  const int serial = m_job.serial;
+  osm(QStringLiteral("lookup"), {{"region", m_job.region}}, [this, serial](const QJsonObject &r, const QString &e) {
+    if (serial != m_job.serial || !m_job.active) return;
+    const QJsonObject latest = r.value(QStringLiteral("latest")).toObject();
+    const QString cid = latest.value("cid").toString(), md5 = latest.value("checksum").toString();
+    if (!e.isEmpty() || cid.isEmpty() || md5.isEmpty()) {
+      fetchDirect(e.contains(QStringLiteral("not registered")) ? QStringLiteral("nobody hosts it on Logos yet")
+                                                               : QStringLiteral("the registry could not be read"));
+      return;
+    }
+    m_job.version = versionText(latest.value("version"));
+    m_job.source = QStringLiteral("Logos Storage");
+    setStep(QStringLiteral("Asking Logos Storage"));
+    fetch(cid, md5);
+  });
+}
+
+void LostOnLogosBackend::fetch(const QString &cid, const QString &md5) {
+  const int serial = m_job.serial;
+  // On the first attempt storage only: osm's own fallback compares today's
+  // Geofabrik file with the registered checksum, which fails (after a full
+  // download) as soon as Geofabrik has published a newer one.
+  const QJsonObject args{{"region", m_job.region}, {"cid", cid}, {"md5_hex", md5}, {"job", true}, {"storage_only", !m_job.direct}};
+  osm(QStringLiteral("fetch"), args, [this, serial](const QJsonObject &r, const QString &e) {
+    const QString id = r.value(QStringLiteral("job_id")).toString();
+    if (serial != m_job.serial || !m_job.active) { // cancelled while starting
+      if (!id.isEmpty()) osm(QStringLiteral("cancel_job"), {{"job_id", id}}, [](const QJsonObject &, const QString &) {});
+      return;
+    }
+    if (!e.isEmpty() || id.isEmpty()) { failJob(e.isEmpty() ? QStringLiteral("the download did not start") : e); return; }
+    m_job.osmJob = id;
+    m_job.misses = 0;
+    m_poll->start();
+  });
+}
+
+void LostOnLogosBackend::pollFetch() {
+  if (!m_job.active || m_job.osmJob.isEmpty()) return;
+  const int serial = m_job.serial;
+  osm(QStringLiteral("job_status"), {{"job_id", m_job.osmJob}}, [this, serial](const QJsonObject &r, const QString &e) {
+    if (serial != m_job.serial || !m_job.active) return;
+    if (!e.isEmpty()) {
+      if (++m_job.misses > 20) failJob(e);
+      else m_poll->start();
+      return;
+    }
+    m_job.misses = 0;
+    const QString state = r.value("state").toString();
+    if (state == QLatin1String("done")) {
+      const QJsonObject result = r.value("result").toObject();
+      m_job.file = result.value("path").toString();
+      m_job.ownFile = true;
+      if (m_job.file.isEmpty()) { failJob(QStringLiteral("the OSM module returned no file")); return; }
+      build();
+    } else if (state == QLatin1String("error")) {
+      const QString why = r.value("error").toString();
+      log(why);
+      if (!m_job.direct) fetchDirect(QStringLiteral("no Logos Storage node is serving it right now"));
+      else if (why.contains(QStringLiteral("checksum")))
+        failJob(QStringLiteral("The file that arrived does not match its checksum, so it was not used. Try again later."));
+      else failJob(QStringLiteral("The download failed: ") + why);
+    } else if (state == QLatin1String("cancelled")) {
+      failJob({});
+    } else {
+      const QJsonObject p = r.value("progress").toObject();
+      const double done = p.value("done").toDouble(), total = p.value("total").toDouble();
+      const QString mb = done > 0 ? QStringLiteral("%1 MB").arg(done / 1e6, 0, 'f', 0) + (total > 0 ? QStringLiteral(" of %1 MB").arg(total / 1e6, 0, 'f', 0) : QString()) : QString();
+      setStep(QStringLiteral("Downloading from ") + (m_job.direct ? QStringLiteral("Geofabrik") : QStringLiteral("Logos Storage")),
+              total > 0 ? done / total : -1, mb);
+      m_poll->start();
+    }
+  });
+}
+
+// Straight from Geofabrik, the registry's own source. Its published checksum is
+// read here; the osm module does the download and the check.
+void LostOnLogosBackend::fetchDirect(const QString &why) {
+  m_job.direct = true;
+  m_job.osmJob.clear();
+  m_job.version.clear();
+  m_job.source = QStringLiteral("Geofabrik");
+  log(m_job.name + QStringLiteral(": using Geofabrik, ") + why);
+  setStep(QStringLiteral("Asking Geofabrik"), -1, why);
+  QString url;
+  for (const auto &v : m_regions)
+    if (v.toObject().value("path").toString() == m_job.region) url = v.toObject().value("url").toString();
+  if (const QString base = qEnvironmentVariable("LOST_ON_LOGOS_GEOFABRIK"); !base.isEmpty())
+    url.replace(QStringLiteral("https://download.geofabrik.de"), base);
+  if (!m_net) m_net = new QNetworkAccessManager(this);
+  QNetworkRequest req{QUrl(url + QStringLiteral(".md5"))};
+  req.setTransferTimeout(20000);
+  QNetworkReply *reply = m_net->get(req);
+  const int serial = m_job.serial;
+  QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, serial] {
+    reply->deleteLater();
+    if (serial != m_job.serial || !m_job.active) return;
+    const QString md5 = QString::fromLatin1(reply->read(256)).section(' ', 0, 0).trimmed();
+    static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{32}$"));
+    if (reply->error() != QNetworkReply::NoError || !hex.match(md5).hasMatch()) {
+      failJob(QStringLiteral("Neither Logos Storage nor Geofabrik could be reached. Check your connection and try again."));
+      return;
+    }
+    if (const auto date = reply->header(QNetworkRequest::LastModifiedHeader).toDateTime(); date.isValid())
+      m_job.version = date.toUTC().toString(QStringLiteral("yyyyMMdd"));
+    fetch(QStringLiteral("none"), md5); // no CID: osm goes to Geofabrik
+  });
+}
+
+QString LostOnLogosBackend::importFile(QString file, QString name) {
+  if (m_job.active) return QStringLiteral("Another map is being prepared. Wait for it or cancel it first.");
+  file = file.trimmed();
+  if (file.startsWith(QLatin1String("file:"))) file = QUrl(file).toLocalFile();
+  if (file.startsWith(QLatin1String("~/"))) file = QDir::homePath() + file.mid(1);
+  const QFileInfo info(file);
+  if (!info.isFile() || !info.isReadable()) return QStringLiteral("There is no readable file at that path.");
+  name = name.trimmed();
+  if (name.isEmpty()) name = info.fileName().section(QStringLiteral(".osm"), 0, 0).remove(QStringLiteral("-latest"));
+  name = name.left(60);
+  if (idFor(name).remove('_').isEmpty()) name = QStringLiteral("My map ") + name;
+  beginJob(QStringLiteral("file/") + name, name);
+  m_job.version = info.lastModified().toUTC().toString(QStringLiteral("yyyyMMdd"));
+  m_job.source = QStringLiteral("your file");
+  m_job.file = info.absoluteFilePath();
+  build();
+  return {};
+}
+
+void LostOnLogosBackend::build() {
+  if (m_builder.joinable()) m_builder.join(); // the previous one has finished
+  setStep(QStringLiteral("Finding places to get lost in"), 0);
+  lol::PackOptions o;
+  o.region = m_job.region.toStdString(), o.name = m_job.name.toStdString();
+  o.version = m_job.version.toStdString(), o.source = m_job.source.toStdString();
+  const std::string file = QFile::encodeName(m_job.file).toStdString(), dir = QFile::encodeName(packDir(idFor(m_job.region))).toStdString();
+  QDir().mkpath(dataDir() + QStringLiteral("/packs"));
+  m_builder = std::thread([this, o, file, dir] {
+    QString error;
+    bool cancelled = false;
+    try {
+      lol::buildPack(file, dir, o, [this](double p) {
+        QMetaObject::invokeMethod(this, [this, p] {
+          if (m_job.active) setStep(QStringLiteral("Finding places to get lost in"), p);
+        }, Qt::QueuedConnection);
+      }, &m_cancel);
+    } catch (const lol::Cancelled &) {
+      cancelled = true;
+    } catch (const std::exception &e) {
+      error = QString::fromUtf8(e.what());
+    }
+    QMetaObject::invokeMethod(this, [this, error, cancelled] { finishBuild(error, cancelled); }, Qt::QueuedConnection);
+  });
+}
+
+void LostOnLogosBackend::finishBuild(const QString &error, bool cancelled) {
+  if (cancelled || !error.isEmpty()) {
+    failJob(cancelled ? QString() : QStringLiteral("Could not use this map: ") + error);
+    return;
+  }
+  if (m_job.ownFile) QFile::remove(m_job.file); // hundreds of MB; the pack is enough to play
+  m_job.active = false;
+  setJobJson(QStringLiteral("{}"));
+  publishPacks();
+  publishRegions();
+}
+
+QString LostOnLogosBackend::cancelJob() {
+  if (!m_job.active) return {};
+  m_cancel = true;
+  if (m_builder.joinable() && !m_job.file.isEmpty()) return {}; // finishBuild() reports it
+  if (!m_job.osmJob.isEmpty()) osm(QStringLiteral("cancel_job"), {{"job_id", m_job.osmJob}}, [](const QJsonObject &, const QString &) {});
+  failJob({});
+  return {};
+}
+
+// ── Packs ───────────────────────────────────────────────────────────────────
+
+QString LostOnLogosBackend::dataDir() const {
+  const QString user = qEnvironmentVariable("LOGOS_USER_DIR");
+  if (!user.isEmpty()) return user + QStringLiteral("/module_data/lost_on_logos");
+  return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/lost_on_logos");
+}
+
+QString LostOnLogosBackend::packDir(const QString &id) const { return dataDir() + QStringLiteral("/packs/") + id; }
+
+QJsonObject LostOnLogosBackend::readJson(const QString &file) const {
+  QFile f(file);
+  if (!f.open(QIODevice::ReadOnly)) return {};
+  return QJsonDocument::fromJson(f.readAll()).object();
+}
+
+void LostOnLogosBackend::saveStats() {
+  QDir().mkpath(dataDir());
+  QSaveFile f(dataDir() + QStringLiteral("/stats.json"));
+  if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(m_stats).toJson()) < 0 || !f.commit()) log(QStringLiteral("could not save the scores"));
+}
+
+void LostOnLogosBackend::publishPacks() {
+  QJsonArray out;
+  const QDir dir(dataDir() + QStringLiteral("/packs"));
+  for (const QString &id : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+    if (id.contains('.')) continue; // half-built
+    const QJsonObject p = readJson(dir.filePath(id) + QStringLiteral("/pack.json"));
+    if (p.value("format").toInt() != 1) continue;
+    const QJsonObject s = m_stats.value("packs").toObject().value(id).toObject();
+    out.append(QJsonObject{{"id", id}, {"name", p.value("name")}, {"version", p.value("version")}, {"source", p.value("source")},
+                           {"spots", p.value("spots").toArray().size()}, {"best", s.value("best").toInt()}, {"games", s.value("games").toInt()},
+                           {"today", s.value("daily").toObject().value(today()).toInt(-1)}});
+  }
+  setPacksJson(compact(out));
+}
+
+QString LostOnLogosBackend::removePack(QString id) {
+  if (id.isEmpty() || id != idFor(id)) return QStringLiteral("Unknown map."); // never a path
+  if (m_job.active && idFor(m_job.region) == id) return QStringLiteral("This map is being prepared.");
+  if (!QDir(packDir(id)).removeRecursively()) return QStringLiteral("Could not remove the map.");
+  if (m_game.id == id) m_game = Game();
+  publishPacks();
+  publishRegions();
+  return {};
+}
+
+// ── Playing ─────────────────────────────────────────────────────────────────
+
+QString LostOnLogosBackend::startGame(QString id, bool daily) {
+  if (id.isEmpty() || id != idFor(id)) return error(QStringLiteral("Unknown map."));
+  const QJsonObject pack = readJson(packDir(id) + QStringLiteral("/pack.json"));
+  const QJsonArray spots = pack.value("spots").toArray();
+  if (pack.value("format").toInt() != 1 || spots.isEmpty()) return error(QStringLiteral("This map is damaged. Remove it and get it again."));
+  Game g;
+  g.id = id, g.name = pack.value("name").toString(), g.today = today(), g.daily = daily;
+  g.diagonal = pack.value("diagonal").toDouble();
+  // The daily game: same map version, same day, same places for everybody.
+  const quint64 seed = daily ? lol::seedFrom((pack.value("region").toString() + '|' + pack.value("version").toString() + '|' + g.today).toStdString())
+                             : QRandomGenerator::system()->generate64();
+  g.spots = lol::pickSpots(seed, int(spots.size()));
+  for (int s : g.spots) g.truth.append(spots.at(s));
+  m_game = g;
+  const QJsonObject map = pack.value("map").toObject();
+  return compact(QJsonObject{{"name", g.name}, {"daily", daily}, {"rounds", int(g.spots.size())}, {"box", map.value("box")},
+                             {"lines", map.value("lines")}, {"places", map.value("places")}});
+}
+
+QString LostOnLogosBackend::currentRound() {
+  if (m_game.round >= m_game.spots.size()) return error(QStringLiteral("No game is running."));
+  const QJsonObject scene = readJson(packDir(m_game.id) + QStringLiteral("/spot-%1.json").arg(m_game.spots[m_game.round]));
+  if (scene.isEmpty()) return error(QStringLiteral("This map is damaged. Remove it and get it again."));
+  return compact(QJsonObject{{"round", int(m_game.round) + 1}, {"rounds", int(m_game.spots.size())}, {"total", m_game.total}, {"scene", scene}});
+}
+
+QString LostOnLogosBackend::guess(double lat, double lon) {
+  if (m_game.round >= m_game.spots.size()) return error(QStringLiteral("No game is running."));
+  if (m_game.guessed) return error(QStringLiteral("This round already has its guess."));
+  if (!std::isfinite(lat) || !std::isfinite(lon) || std::abs(lat) > 90 || std::abs(lon) > 360) return error(QStringLiteral("That is not a place."));
+  const QJsonObject t = m_game.truth.at(int(m_game.round)).toObject();
+  const double d = lol::distanceM(lat, lon, t.value("lat").toDouble(), t.value("lon").toDouble());
+  const int score = lol::scoreFor(d, m_game.diagonal);
+  m_game.guessed = true;
+  m_game.total += score;
+  const bool last = m_game.round + 1 == m_game.spots.size();
+  QJsonObject r{{"lat", t.value("lat")}, {"lon", t.value("lon")}, {"guessLat", lat}, {"guessLon", lon}, {"distance", std::round(d)},
+                {"score", score}, {"total", m_game.total}, {"near", t.value("near")}, {"last", last}};
+  m_game.results.append(r);
+  if (last) {
+    QJsonObject packs = m_stats.value("packs").toObject(), s = packs.value(m_game.id).toObject(), days = s.value("daily").toObject();
+    const int best = s.value("best").toInt();
+    r.insert("record", m_game.total > best);
+    s.insert("best", std::max(best, m_game.total));
+    s.insert("games", s.value("games").toInt() + 1);
+    if (m_game.daily && !days.contains(m_game.today)) { // the first try counts
+      days.insert(m_game.today, m_game.total);
+      while (days.size() > 60) days.erase(days.begin()); // oldest first
+      s.insert("daily", days);
+    }
+    packs.insert(m_game.id, s);
+    m_stats.insert("packs", packs);
+    saveStats();
+    publishPacks();
+    r.insert("best", s.value("best"));
+    r.insert("results", m_game.results);
+  }
+  return compact(r);
+}
+
+QString LostOnLogosBackend::nextRound() {
+  if (!m_game.guessed) return QStringLiteral("Guess first.");
+  m_game.guessed = false;
+  ++m_game.round;
+  return {};
+}

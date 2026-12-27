@@ -1,0 +1,34 @@
+{
+  "name": "lost_on_logos",
+  "display_name": "Lost on Logos",
+  "version": "0.1.0",
+  "type": "ui_qml",
+  "interface": "universal",
+  "category": "games",
+  "description": "You are standing in a street somewhere. Look around, walk a little, read the signs, then guess where you are on the map. Streets are drawn from OpenStreetMap data fetched and verified through the osm module (Logos Storage and the LEZ registry); after that the game runs offline.",
+  "main": "lost_on_logos_plugin",
+  "icon": "src/icons/icon.png",
+  "view": "qml/Main.qml",
+  "dependencies": [
+    {
+      "name": "osm",
+      "version": ">=1.9.0"
+    }
+  ],
+  "codegen": {
+    "rep": "src/lost_on_logos.rep"
+  },
+  "nix": {
+    "packages": {
+      "build": ["zlib"],
+      "runtime": ["zlib", "nlohmann_json"]
+    },
+    "external_libraries": [],
+    "cmake": {
+      "find_packages": [],
+      "extra_sources": [],
+      "extra_include_dirs": [],
+      "extra_link_libraries": []
+    }
+  }
+}

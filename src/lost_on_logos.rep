@@ -1,0 +1,44 @@
+// The contract between the C++ backend and the QML view. Slots answer "" on
+// success or a message for the player, unless noted. The position of a round is
+// only ever sent after its guess.
+class LostOnLogos
+{
+    PROP(QString appVersion="" READONLY)
+
+    // Maps ready to play: [{id, name, version, source, spots, best, games, today}]
+    PROP(QString packsJson="[]" READONLY)
+
+    // Every region the osm module knows:
+    // [{path, name, parent, registered, version, size, installed}]
+    PROP(QString regionsJson="[]" READONLY)
+
+    // "" | "loading" | "ready" | an error message
+    PROP(QString regionsState="" READONLY)
+
+    // The download or build under way: {active, name, step, progress (0..1, -1
+    // when unknown), detail, error}
+    PROP(QString jobJson="{}" READONLY)
+
+    SLOT(QString refreshRegions())
+
+    // Fetch a region through the osm module, then build its game pack.
+    SLOT(QString getRegion(QString path))
+
+    // Build a pack from an .osm.pbf already on this computer.
+    SLOT(QString importFile(QString file, QString name))
+
+    SLOT(QString cancelJob())
+    SLOT(QString removePack(QString id))
+
+    // JSON {error} or {name, daily, rounds, box, lines, places}: the guess map.
+    SLOT(QString startGame(QString id, bool daily))
+
+    // JSON {error} or {round, rounds, total, scene}
+    SLOT(QString currentRound())
+
+    // JSON {error} or {lat, lon, guessLat, guessLon, distance, score, total,
+    // near, last, results?, best?, record?}
+    SLOT(QString guess(double lat, double lon))
+
+    SLOT(QString nextRound())
+}
