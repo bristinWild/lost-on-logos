@@ -783,7 +783,11 @@ QString LostOnLogosBackend::startGame(QString id, bool daily, bool photos) {
     g.truth.append(t);
   }
   m_game = g;
-  return compact(QJsonObject{{"name", g.name}, {"daily", daily}, {"photos", photos}, {"rounds", int(g.spots.size())}, {"box", map.value("box")},
+  // The coloured land behind the map; a map from a file has none.
+  const QString outlines = qEnvironmentVariable("LOST_ON_LOGOS_OUTLINES", QStringLiteral(":/outlines"));
+  const QJsonObject outline = readJson(outlines + '/' + id + QStringLiteral(".json"));
+  const QJsonValue world = outline.isEmpty() ? QJsonValue() : readJson(outlines + QStringLiteral("/world.json")).value("land");
+  return compact(QJsonObject{{"land", outline.value("land")}, {"around", outline.value("around")}, {"world", world}, {"name", g.name}, {"daily", daily}, {"photos", photos}, {"rounds", int(g.spots.size())}, {"box", map.value("box")},
                              {"lines", map.value("lines")}, {"places", map.value("places")}});
 }
 

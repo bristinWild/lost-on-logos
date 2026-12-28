@@ -1,17 +1,32 @@
 pragma Singleton
 import QtQuick
 
-// The look, in one place.
+// The look, in one place: toys with a thick outline.
 QtObject {
-    readonly property color paper: "#f7f5ef"
+    readonly property color ink: "#1d2560"
+    readonly property color sky: "#a5e6ff"
+    readonly property color sea: "#4bbcf0"
+    readonly property color paper: "#dfeaff"
     readonly property color card: "#ffffff"
-    readonly property color line: "#e3dfd4"
-    readonly property color ink: "#1f2430"
-    readonly property color soft: "#6d7280"
-    readonly property color accent: "#d9482b"
-    readonly property color accentDark: "#b93a20"
-    readonly property color good: "#2f8f5b"
-    readonly property int radius: 10
+    readonly property color line: "#c5cbe6"
+    readonly property color soft: "#4a5288"
+    readonly property color sun: "#ffcf3f"
+    readonly property color mint: "#c9f3df"
+    readonly property color grass: "#6fd44f"
+    readonly property color sand: "#ffe08a"
+    readonly property color red: "#ff5548"
+    readonly property color good: "#22a869"
+    readonly property color pencil: "#2f5fd0"
+    readonly property color road: "#5b6392"
+
+    // Lilita One for names and numbers, Nunito for reading. Both SIL OFL 1.1.
+    readonly property FontLoader bigFont: FontLoader { source: "fonts/LilitaOne-Regular.ttf" }
+    readonly property FontLoader textFont: FontLoader { source: "fonts/Nunito-Bold.ttf" }
+    readonly property string big: bigFont.name
+    readonly property string body: textFont.name
+
+    // A map's picture. Maps made from a file share one.
+    function tile(id) { return "art/map-" + (/^file_/.test(id) ? "file" : String(id).replace(/[^a-z0-9]/g, "_")) + ".png"; }
 
     function thousands(n) {
         var t = String(Math.round(n)), out = "";

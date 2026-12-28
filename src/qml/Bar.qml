@@ -1,19 +1,19 @@
 import QtQuick
 
-// A progress bar that shows life while it waits: a light runs along it.
+// How much of something: a score, or part of a download.
 Rectangle {
     id: bar
     property real value: 0
-    radius: height / 2; color: Ui.line; clip: true
+    property color fill: Ui.good
+    readonly property int line: height >= 24 ? 4 : 3
+    implicitHeight: 30
+    radius: height / 2; color: Ui.paper; border.width: line; border.color: Ui.ink
     Rectangle {
-        height: parent.height; radius: height / 2; color: Ui.accent
-        width: Math.max(height, bar.width * Math.max(0, Math.min(1, bar.value)))
-        Behavior on width { NumberAnimation { duration: 300 } }
-    }
-    Rectangle {
-        id: light
-        width: bar.width * 0.18; height: parent.height; radius: height / 2
-        color: "#ffffff"; opacity: 0.55
-        NumberAnimation on x { running: bar.visible; from: -light.width; to: bar.width; duration: 1500; loops: Animation.Infinite }
+        visible: bar.value > 0
+        x: bar.line; y: bar.line; height: parent.height - bar.line * 2; radius: height / 2
+        width: Math.max(height, (bar.width - bar.line * 2) * Math.max(0, Math.min(1, bar.value)))
+        color: bar.fill
+        Behavior on width { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
+        Rectangle { visible: parent.width > parent.height * 2; x: parent.radius * 0.6; y: 1; width: parent.width - x * 2; height: parent.height * 0.28; radius: height / 2; color: "#ffffff"; opacity: 0.45 }
     }
 }

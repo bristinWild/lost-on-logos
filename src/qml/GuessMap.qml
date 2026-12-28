@@ -16,6 +16,9 @@ Item {
     property real scale_: 1
     property real k: 1                  // cos(latitude): keeps shapes right
     property var shapes: []
+    property var land: []               // rings of [lon, lat, ...] in 1/1000 degrees
+    property var around: []              // the neighbours, in detail
+    property var world: []               // everything else, roughly
 
     clip: true
     onData_Changed: { index(); fit(); }
@@ -33,6 +36,9 @@ Item {
             out.push({ k: l.k, p: p, a: a / 1e5, b: b / 1e5, c: c / 1e5, d: d / 1e5 });
         });
         shapes = out;
+        land = data_ && data_.land ? data_.land : [];
+        world = data_ && data_.world ? data_.world : [];
+        around = data_ && data_.around ? data_.around : [];
     }
     function fitTo(w, s, e, n) {
         cLat = (s + n) / 2; cLon = (w + e) / 2;
@@ -63,9 +69,20 @@ Item {
         canvas.requestPaint();
     }
 
+    // Zoomed far in, the land's simple shape would no longer meet the map's own coast.
+    readonly property bool close: scale_ > 9000 && inLand(cLon * 1000, cLat * 1000)
+    function inLand(x, y) {
+        return land.some(function (p) {
+            var hit = false;
+            for (var i = 0, j = p.length - 2; i < p.length; j = i, i += 2)
+                if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) hit = !hit;
+            return hit;
+        });
+    }
+
     readonly property var styles: ({
-        w: ["#a9cbe0", 1.4, 0], c: ["#7fa9c4", 1.6, 0], a: ["#cfc6d6", 1, 0], b: ["#a08fb0", 1.8, 0],
-        t: ["#ece6d8", 1, 900], s: ["#eadfb8", 1.3, 260], p: ["#efcf86", 1.7, 0], m: ["#e6a15c", 2.4, 0]
+        w: ["#4bbcf0", 1.6, 0], c: ["#2a93cc", 1.4, 0], a: ["#4db53a", 1.2, 0], b: ["#1d2560", 2, 0],
+        t: ["#c6efb0", 1, 900], s: ["#e6f7c9", 1.3, 260], p: ["#fff0a8", 1.9, 0], m: ["#ff9f45", 2.6, 0]
     })
 
     Canvas {
@@ -74,10 +91,21 @@ Item {
         renderStrategy: Canvas.Cooperative
         onPaint: {
             var ctx = getContext("2d"), W = width, H = height;
-            ctx.fillStyle = "#fbfaf6"; ctx.fillRect(0, 0, W, H);
+            var plain = map.close || !map.land.length;
+            ctx.fillStyle = plain ? "#6fd44f" : "#4bbcf0"; ctx.fillRect(0, 0, W, H);
             if (!map.data_) return;
-            var w = map.cLon - W / 2 / (map.k * map.scale_), e = 2 * map.cLon - w, s = map.cLat - H / 2 / map.scale_, n = 2 * map.cLat - s;
             ctx.lineJoin = "round"; ctx.lineCap = "round";
+            if (!plain) {
+                ctx.fillStyle = "#ffe08a";
+                if (map.scale_ < 400) { trace(ctx, map.world, 0); ctx.fill(); }
+                trace(ctx, map.around, 0); ctx.fill();
+                var thick = Math.max(4, Math.min(10, H / 45)); // the land stands up
+                trace(ctx, map.land, thick); ctx.strokeStyle = "#1d2560"; ctx.lineWidth = 5; ctx.stroke(); ctx.fillStyle = "#b8733f"; ctx.fill();
+                trace(ctx, map.land, thick / 2); ctx.strokeStyle = "#b8733f"; ctx.lineWidth = 2; ctx.stroke(); ctx.fill();
+                trace(ctx, map.land, 0); ctx.strokeStyle = "#1d2560"; ctx.lineWidth = 4; ctx.stroke();
+                ctx.fillStyle = "#6fd44f"; ctx.fill(); ctx.strokeStyle = "#b5ec9f"; ctx.lineWidth = 1.5; ctx.stroke();
+            }
+            var w = map.cLon - W / 2 / (map.k * map.scale_), e = 2 * map.cLon - w, s = map.cLat - H / 2 / map.scale_, n = 2 * map.cLat - s;
             ["w", "c", "a", "t", "s", "p", "m", "b"].forEach(function (kind) {
                 var st = map.styles[kind];
                 if (map.scale_ < st[2]) return;
@@ -97,43 +125,91 @@ Item {
                 });
                 ctx.stroke();
             });
-            // Names, most important first, never on top of each other.
+            // Names, most important first, never on top of each other or the pins.
             var taken = [], shown = 0;
+            pins().forEach(function (q) { taken.push([q[0] - 26, q[1] - 62, q[0] + 30, q[1] + 6]); });
             ctx.textBaseline = "middle"; ctx.textAlign = "left";
             for (var i = 0; i < map.data_.places.length && shown < 60; ++i) {
                 var p = map.data_.places[i], x = map.toX(p.at[0] / 1e5), y = map.toY(p.at[1] / 1e5);
                 if (x < 0 || y < 0 || x > W || y > H) continue;
-                var size = p.r >= 5 ? 13 : p.r === 4 ? 12 : 11;
-                ctx.font = (p.r >= 5 ? "bold " : "") + size + "px sans-serif";
-                var box = [x - 4, y - size * 0.75, x + 9 + ctx.measureText(p.n).width, y + size * 0.75], clash = false;
+                var size = p.r >= 5 ? 14 : p.r === 4 ? 13 : 12;
+                ctx.font = "bold " + size + "px '" + Ui.body + "'";
+                var box = [x - 5, y - size * 0.75, x + 11 + ctx.measureText(p.n).width, y + size * 0.75], clash = false;
                 for (var j = 0; j < taken.length && !clash; ++j) clash = box[0] < taken[j][2] && box[2] > taken[j][0] && box[1] < taken[j][3] && box[3] > taken[j][1];
                 if (clash) continue;
                 taken.push(box); ++shown;
-                ctx.fillStyle = p.r >= 4 ? "#3a4050" : "#7b8090";
-                ctx.beginPath(); ctx.arc(x, y, p.r >= 5 ? 3 : 2, 0, Math.PI * 2, false); ctx.fill();
-                ctx.strokeStyle = "rgba(251,250,246,0.9)"; ctx.lineWidth = 3; ctx.strokeText(p.n, x + 6, y);
-                ctx.fillText(p.n, x + 6, y);
+                ctx.strokeStyle = "rgba(255,255,255,0.72)"; ctx.lineWidth = 3.5; ctx.strokeText(p.n, x + 8, y);
+                ctx.fillStyle = "#1d2560"; ctx.fillText(p.n, x + 8, y);
+                ctx.beginPath(); ctx.arc(x, y, p.r >= 5 ? 4.5 : 3.2, 0, Math.PI * 2, false);
+                ctx.fillStyle = "#ffffff"; ctx.fill(); ctx.strokeStyle = "#1d2560"; ctx.lineWidth = p.r >= 5 ? 2.6 : 1.8; ctx.stroke();
             }
             map.answers.forEach(function (a) {
                 var x1 = map.toX(a.guessLon), y1 = map.toY(a.guessLat), x2 = map.toX(a.lon), y2 = map.toY(a.lat);
-                ctx.strokeStyle = "#1f2430"; ctx.lineWidth = 1.6;
-                var len = Math.hypot(x2 - x1, y2 - y1), steps = Math.min(400, Math.floor(len / 8));
-                ctx.beginPath();
-                for (var q = 0; q < steps; ++q) {
-                    ctx.moveTo(x1 + (x2 - x1) * q / steps, y1 + (y2 - y1) * q / steps);
-                    ctx.lineTo(x1 + (x2 - x1) * (q + 0.55) / steps, y1 + (y2 - y1) * (q + 0.55) / steps);
+                var bend = 0.18, mx = (x1 + x2) / 2 - (y2 - y1) * bend, my = (y1 + y2) / 2 + (x2 - x1) * bend;
+                ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(mx, my, x2, y2);
+                ctx.strokeStyle = "#1d2560"; ctx.lineWidth = 10; ctx.stroke();
+                ctx.fillStyle = "#ffffff";
+                var dots = Math.min(300, Math.floor(Math.hypot(x2 - x1, y2 - y1) / 13));
+                for (var q = 1; q < dots; ++q) {
+                    var t = q / dots, u = 1 - t;
+                    ctx.beginPath(); ctx.arc(u * u * x1 + 2 * u * t * mx + t * t * x2, u * u * y1 + 2 * u * t * my + t * t * y2, 2.4, 0, Math.PI * 2, false); ctx.fill();
                 }
-                ctx.stroke();
-                marker(ctx, x1, y1, "#d9482b"); marker(ctx, x2, y2, "#2f8f5b");
             });
-            if (map.pin && !map.answers.length) marker(ctx, map.toX(map.pin.lon), map.toY(map.pin.lat), "#d9482b");
+            map.answers.forEach(function (a) {
+                var x1 = map.toX(a.guessLon), y1 = map.toY(a.guessLat), x2 = map.toX(a.lon), y2 = map.toY(a.lat);
+                flag(ctx, x2, y2); marker(ctx, x1, y1);
+                if (map.answers.length > 1) return;
+                plate(ctx, "Your guess", x1, y1 - 36, x1 < x2 ? -1 : 1, 24);
+                if (a.near) plate(ctx, a.near, x2, y2 - 44, x1 < x2 ? 1 : -1, x1 < x2 ? 44 : 14);
+            });
+            if (map.pin && !map.answers.length) marker(ctx, map.toX(map.pin.lon), map.toY(map.pin.lat));
         }
-        function marker(ctx, x, y, colour) {
-            ctx.fillStyle = colour; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2;
+        function pins() {
+            var out = map.pin && !map.answers.length ? [[map.toX(map.pin.lon), map.toY(map.pin.lat)]] : [];
+            map.answers.forEach(function (a) { out.push([map.toX(a.guessLon), map.toY(a.guessLat)], [map.toX(a.lon), map.toY(a.lat)]); });
+            return out;
+        }
+        function trace(ctx, rings, down) {
+            ctx.beginPath();
+            rings.forEach(function (p) {
+                var px = 1e9, py = 1e9;
+                for (var i = 0; i < p.length; i += 2) {
+                    var x = map.toX(p[i] / 1000), y = map.toY(p[i + 1] / 1000) + down;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else if (Math.abs(x - px) + Math.abs(y - py) > 1.5) ctx.lineTo(x, y);
+                    else continue;
+                    px = x; py = y;
+                }
+                ctx.closePath();
+            });
+        }
+        // Pip, small, standing on (x, y).
+        function marker(ctx, x, y) {
             ctx.beginPath(); ctx.moveTo(x, y);
-            ctx.lineTo(x - 7, y - 13); ctx.arc(x, y - 17, 8, Math.PI * 0.85, Math.PI * 2.15, false); ctx.closePath();
-            ctx.fill(); ctx.stroke();
-            ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(x, y - 17, 3, 0, Math.PI * 2, false); ctx.fill();
+            ctx.bezierCurveTo(x - 3, y - 11, x - 19, y - 20, x - 19, y - 36);
+            ctx.arc(x, y - 36, 19, Math.PI, Math.PI * 2, false);
+            ctx.bezierCurveTo(x + 19, y - 20, x + 3, y - 11, x, y); ctx.closePath();
+            ctx.strokeStyle = "#1d2560"; ctx.lineWidth = 6; ctx.stroke(); ctx.fillStyle = "#ff5548"; ctx.fill();
+            ctx.beginPath(); ctx.arc(x, y - 36, 10.5, 0, Math.PI * 2, false); ctx.lineWidth = 4; ctx.stroke(); ctx.fillStyle = "#fff6e6"; ctx.fill();
+            ctx.fillStyle = "#1d2560";
+            [-4, 4].forEach(function (o) { ctx.beginPath(); ctx.arc(x + o, y - 37, 2.3, 0, Math.PI * 2, false); ctx.fill(); });
+        }
+        function flag(ctx, x, y) {
+            ctx.strokeStyle = "#1d2560"; ctx.lineWidth = 7;
+            ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 56); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(x + 2, y - 56); ctx.lineTo(x + 38, y - 56); ctx.lineTo(x + 29, y - 44); ctx.lineTo(x + 38, y - 32); ctx.lineTo(x + 2, y - 32); ctx.closePath();
+            ctx.lineWidth = 6; ctx.stroke(); ctx.fillStyle = "#22a869"; ctx.fill();
+        }
+        // A name beside (x, y), on the side with room.
+        function plate(ctx, text, x, y, way, gap) {
+            ctx.font = "18px '" + Ui.big + "'"; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+            var w = ctx.measureText(text).width + 28, h = 36, left = way > 0 ? x + gap : x - gap - w;
+            if (left < 8) left = Math.min(x + 44, width - w - 8);
+            if (left + w > width - (y < 130 ? 66 : 8)) left = Math.max(8, x - 28 - w);
+            y = Math.max(h / 2 + 6, Math.min(height - h / 2 - 6, y));
+            ctx.beginPath(); ctx.roundedRect(left, y - h / 2, w, h, 12, 12);
+            ctx.strokeStyle = "#1d2560"; ctx.lineWidth = 7; ctx.stroke(); ctx.fillStyle = "#ffffff"; ctx.fill();
+            ctx.fillStyle = "#1d2560"; ctx.fillText(text, left + 14, y);
         }
     }
     MouseArea {
@@ -159,14 +235,14 @@ Item {
     Column {
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: 8
-        spacing: 4
-        Btn { width: 30; height: 30; text: "+"; onClicked: map.zoom(1.7, map.width / 2, map.height / 2); Accessible.name: "Zoom in" }
-        Btn { width: 30; height: 30; text: "\u2212"; onClicked: map.zoom(1 / 1.7, map.width / 2, map.height / 2); Accessible.name: "Zoom out" }
+        anchors.margins: 9
+        spacing: 5
+        Btn { width: 44; height: 44; text: "+"; size: 30; onClicked: map.zoom(1.7, map.width / 2, map.height / 2); Accessible.name: "Zoom in" }
+        Btn { width: 44; height: 44; text: "\u2212"; size: 30; onClicked: map.zoom(1 / 1.7, map.width / 2, map.height / 2); Accessible.name: "Zoom out" }
     }
     Text {
         anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 5
         text: "\u00a9 OpenStreetMap contributors"
-        color: Ui.soft; font.pixelSize: 9
+        color: Ui.ink; font.family: Ui.body; font.pixelSize: 11
     }
 }

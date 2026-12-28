@@ -7,6 +7,12 @@ Item {
     signal play(string id, bool daily, bool photos)
     property string filter: ""
     property string removing: ""
+    property string opened: ""          // the map whose other buttons are out
+
+    readonly property bool small: width < 760
+    readonly property int side: small ? 20 : 48
+    readonly property int wide: Math.min(width - side * 2, 1120)
+    readonly property var newest: store.packs.length ? store.packs[0] : null
 
     function matching(withPhotos) {
         var f = filter.trim().toLowerCase();
@@ -16,137 +22,199 @@ Item {
 
     Rectangle { anchors.fill: parent; color: Ui.paper }
     Flickable {
+        id: page
+        objectName: "page"
         anchors.fill: parent
-        contentHeight: page.height + 80 + (job.visible ? job.height + 16 : 0)
+        contentHeight: bands.height + (job.visible ? job.height + 24 : 0)
         boundsBehavior: Flickable.StopAtBounds
+        NumberAnimation { id: glide; target: page; property: "contentY"; duration: 350; easing.type: Easing.InOutQuad }
+
         Column {
-            id: page
-            y: 40
-            width: Math.min(parent.width - 40, 720)
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 14
+            id: bands
+            width: parent.width
 
-            Text { text: "Lost on Logos"; color: Ui.ink; font.pixelSize: 34; font.weight: Font.Bold }
-            Text {
-                width: parent.width; wrapMode: Text.Wrap; lineHeight: 1.3
-                text: "You wake up in a street somewhere. Look around, walk a little, read the signs, and find yourself on the map."
-                color: Ui.soft; font.pixelSize: 15
-            }
-
-            Text { visible: store.packs.length > 0; topPadding: 12; text: "Your maps"; color: Ui.ink; font.pixelSize: 18; font.weight: Font.DemiBold }
-            Repeater {
-                model: store.packs
-                Rectangle {
-                    id: pack
-                    required property var modelData
-                    width: page.width; height: more.visible ? 122 : 74; radius: Ui.radius; color: Ui.card; border.color: Ui.line
-                    readonly property bool photos: modelData.photos > 0
+            // ── Pip, lost ──
+            Rectangle {
+                width: parent.width; height: hero.height + 5; color: Ui.sky
+                Item {
+                    id: hero
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: home.wide; height: home.small ? intro.height + town.height + 50 : Math.max(intro.height + 80, town.height + 20)
                     Column {
-                        x: 16; y: 37 - height / 2; spacing: 4
-                        width: parent.width - buttons.width - 44
-                        Text { width: parent.width; elide: Text.ElideRight; text: pack.modelData.name; color: Ui.ink; font.pixelSize: 16; font.weight: Font.DemiBold }
-                        Text {
-                            width: parent.width; elide: Text.ElideRight; color: Ui.soft; font.pixelSize: 13
-                            readonly property int best: pack.photos ? pack.modelData.photoBest : pack.modelData.best
-                            readonly property int today: pack.photos ? pack.modelData.photoToday : pack.modelData.today
-                            text: (pack.photos ? pack.modelData.photos + " photos" : pack.modelData.spots + " places")
-                                  + (best > 0 ? " \u00b7 best " + Ui.thousands(best) : "")
-                                  + (today >= 0 ? " \u00b7 today " + Ui.thousands(today) : "")
-                                  + (pack.modelData.version ? " \u00b7 map of " + Ui.date(pack.modelData.version) : "")
-                                  + (pack.modelData.source ? " from " + pack.modelData.source : "")
+                        id: intro
+                        y: home.small ? 24 : (hero.height - height) / 2
+                        width: home.small ? parent.width : parent.width * 0.47
+                        spacing: 20
+                        BigText { x: -4; text: "Lost on\nLogos"; size: home.small ? 68 : Math.min(104, home.width * 0.085); Accessible.name: "Lost on Logos" }
+                        Label { width: Math.min(parent.width, 430); font.pixelSize: home.small ? 17 : 20; text: "You wake up in a street somewhere. Look around, walk a little, read the signs, and find yourself on the map." }
+                        Flow {
+                            width: parent.width; spacing: 14
+                            Btn {
+                                height: 66; solid: true
+                                width: Math.min(implicitWidth, intro.width)
+                                text: home.newest ? "Get lost in " + home.newest.name : "Get your first map"
+                                onClicked: {
+                                    if (home.newest) { home.play(home.newest.id, false, home.newest.photos > 0); return; }
+                                    glide.to = Math.min(sea.y + 10, page.contentHeight - page.height); glide.start();
+                                }
+                            }
+                            Btn {
+                                height: 66; visible: home.newest !== null; text: "Daily street"
+                                onClicked: home.play(home.newest.id, true, home.newest.photos > 0)
+                            }
                         }
                     }
+                    Image {
+                        id: town
+                        width: home.small ? Math.min(parent.width, 380) : Math.min(560, parent.width * 0.52); height: width * 530 / 550
+                        x: home.small ? (parent.width - width) / 2 : parent.width - width
+                        anchors.bottom: parent.bottom; anchors.bottomMargin: home.small ? 0 : (hero.height - height) / 2
+                        source: "art/hero.png"; asynchronous: true; smooth: true; mipmap: true
+                        Accessible.role: Accessible.Graphic; Accessible.name: "Pip, a lost map pin, reading a map in a tiny town"
+                    }
+                }
+                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 5; color: Ui.ink }
+            }
+
+            // ── The sea: your maps, and those with photos ──
+            Rectangle {
+                id: sea
+                width: parent.width; height: islands.height + 84; color: Ui.sea
+                Column {
+                    id: islands
+                    y: 40; width: home.wide; anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 20
+
+                    Title { visible: store.packs.length > 0; text: "Your maps" }
+                    Grid {
+                        visible: store.packs.length > 0
+                        width: parent.width; columns: home.wide >= 900 ? 2 : 1; columnSpacing: 22; rowSpacing: 22
+                        Repeater {
+                            model: store.packs
+                            Plate {
+                                id: pack
+                                required property var modelData
+                                readonly property bool photos: modelData.photos > 0
+                                readonly property bool open: home.opened === modelData.id
+                                readonly property int best: photos ? modelData.photoBest : modelData.best
+                                readonly property int today: photos ? modelData.photoToday : modelData.today
+                                width: (parent.width - (parent.columns - 1) * 22) / parent.columns
+                                height: about.height + 40 + depth
+                                Image {
+                                    id: toy
+                                    x: 14; anchors.verticalCenter: parent.verticalCenter
+                                    width: home.small ? 96 : 146; height: width; fillMode: Image.PreserveAspectFit
+                                    source: Ui.tile(pack.modelData.id); asynchronous: true; smooth: true; mipmap: true
+                                }
+                                Column {
+                                    id: about
+                                    x: toy.x + toy.width + 14; y: 18; width: parent.width - x - 18; spacing: 3
+                                    Title { width: parent.width; elide: Text.ElideRight; text: pack.modelData.name; font.pixelSize: 27 }
+                                    Label {
+                                        width: parent.width; font.pixelSize: 15
+                                        text: (pack.photos ? pack.modelData.photos + " real photos" : pack.modelData.spots + " drawn streets")
+                                              + (pack.best > 0 ? " \u00b7 best " + Ui.thousands(pack.best) : "") + (pack.today >= 0 ? " \u00b7 today " + Ui.thousands(pack.today) : "")
+                                    }
+                                    Label {
+                                        width: parent.width; font.pixelSize: 13; color: Ui.soft
+                                        text: (pack.modelData.version ? "Map of " + Ui.date(pack.modelData.version) + ", " : "") + "from " + (pack.modelData.source || "a file")
+                                    }
+                                    Item { width: 1; height: 5 }
+                                    Flow {
+                                        width: parent.width; spacing: 9
+                                        Btn { objectName: "play"; visible: !pack.open; solid: true; text: "Play"; width: 92; onClicked: home.play(pack.modelData.id, false, pack.photos) }
+                                        Btn { visible: !pack.open; text: "Daily"; face: Ui.mint; onClicked: home.play(pack.modelData.id, true, pack.photos) }
+                                        Btn { visible: pack.open && pack.photos; text: "Drawn streets"; face: Ui.mint; onClicked: home.play(pack.modelData.id, false, false) }
+                                        Btn {
+                                            visible: pack.open
+                                            text: home.removing === pack.modelData.id ? "Really remove?" : "Remove"
+                                            face: home.removing === pack.modelData.id ? "#ffb3ab" : Ui.card
+                                            onClicked: {
+                                                if (home.removing !== pack.modelData.id) { home.removing = pack.modelData.id; return; }
+                                                home.removing = ""; home.opened = ""; store.call(store.backend.removePack(pack.modelData.id));
+                                            }
+                                        }
+                                        Btn {
+                                            text: pack.open ? "Close" : "\u2022\u2022\u2022"
+                                            Accessible.name: pack.open ? "Close" : "More for " + pack.modelData.name
+                                            onClicked: { home.removing = ""; home.opened = pack.open ? "" : pack.modelData.id; }
+                                        }
+                                        Btn {
+                                            objectName: "photos"
+                                            visible: !pack.open && !pack.photos && pack.modelData.photosToGet > 0
+                                            text: "Get photos"; enabled: store.job.active !== true
+                                            Accessible.name: "Get " + pack.modelData.photosToGet + " street photos, " + Ui.size(pack.modelData.photosSize)
+                                            onClicked: store.call(store.backend.getPhotos(pack.modelData.id))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Item { width: 1; height: 10; visible: store.packs.length > 0 }
+
                     Row {
-                        id: buttons
-                        anchors.right: parent.right; anchors.rightMargin: 14; y: 37 - height / 2
-                        spacing: 8
-                        Btn {
-                            visible: home.removing !== pack.modelData.id
-                            text: "Remove"; onClicked: home.removing = pack.modelData.id
+                        spacing: 12
+                        visible: store.regionsState !== "ready"
+                        Label {
+                            readonly property bool waiting: store.regionsState === "loading" || store.regionsState === ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: waiting ? "Reading the registry\u2026" : "Registry: " + store.regionsState
+                            width: Math.min(implicitWidth, home.wide - 150)
                         }
-                        Btn {
-                            visible: home.removing === pack.modelData.id
-                            text: "Really remove?"
-                            onClicked: { home.removing = ""; store.call(store.backend.removePack(pack.modelData.id)); }
-                        }
-                        Btn { text: "Daily"; onClicked: home.play(pack.modelData.id, true, pack.photos) }
-                        Btn { objectName: "play"; solid: true; text: "Play"; onClicked: home.play(pack.modelData.id, false, pack.photos) }
+                        Btn { visible: store.regionsState !== "loading" && store.regionsState !== ""; text: "Try again"; onClicked: store.call(store.backend.refreshRegions()) }
                     }
-                    Item {
-                        id: more
-                        visible: pack.photos || pack.modelData.photosToGet > 0
-                        x: 16; y: 74; width: parent.width - 30; height: 36
-                        Rectangle { y: -4; width: parent.width; height: 1; color: Ui.line }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 4
-                            width: parent.width - moreButton.width - 12; elide: Text.ElideRight
-                            text: pack.photos ? "Playing on real 360\u00b0 photos" : pack.modelData.photosToGet + " real 360\u00b0 street photos, " + Ui.size(pack.modelData.photosSize) + ", from Panoramax"
-                            color: Ui.soft; font.pixelSize: 13
-                        }
-                        Btn {
-                            id: moreButton
-                            objectName: "photos"
-                            height: 30; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 4
-                            text: pack.photos ? "Play drawn streets" : "Get photos"
-                            enabled: pack.photos || store.job.active !== true
-                            onClicked: pack.photos ? home.play(pack.modelData.id, false, false) : store.call(store.backend.getPhotos(pack.modelData.id))
-                        }
+                    RegionList {
+                        id: withPhotos
+                        objectName: "withPhotos"
+                        width: parent.width; store: home.store; all: home.filter.trim() !== ""
+                        title: "With real photos"
+                        note: "You stand inside real 360\u00b0 street photos. They come with the map."
+                        regions: home.matching(true); keep: store.regions.length > 0
+                        Field { width: parent.width; hint: "Search countries"; onTextChanged: home.filter = text }
                     }
                 }
+                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 5; color: Ui.ink }
             }
 
+            // ── Paper: maps still only drawn ──
             Item {
-                width: parent.width; height: 48
-                Text { anchors.bottom: parent.bottom; text: store.packs.length ? "Get another map" : "Get your first map"; color: Ui.ink; font.pixelSize: 18; font.weight: Font.DemiBold }
-                Field { anchors.right: parent.right; anchors.bottom: parent.bottom; width: Math.min(240, parent.width * 0.45); hint: "Search countries"; onTextChanged: home.filter = text }
-            }
-            Text {
-                width: parent.width; wrapMode: Text.Wrap; lineHeight: 1.25; color: Ui.soft; font.pixelSize: 13
-                text: "Maps marked \u201con Logos\u201d are registered on the Logos testnet and come from Logos Storage. If no storage node has one, or it isn't registered yet, it comes from Geofabrik. Either way its checksum is verified. After that you play offline."
-            }
-            Row {
-                spacing: 10
-                visible: store.regionsState !== "ready"
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: store.regionsState === "loading" || store.regionsState === "" ? "Reading the registry\u2026" : "Registry: " + store.regionsState
-                    color: store.regionsState === "loading" || store.regionsState === "" ? Ui.soft : Ui.accentDark; font.pixelSize: 13
-                    width: Math.min(implicitWidth, page.width - 110); wrapMode: Text.Wrap
+                width: parent.width; height: sheet.height + 80
+                Column {
+                    id: sheet
+                    y: 40; width: home.wide; anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 14
+                    RegionList {
+                        id: withoutPhotos
+                        objectName: "withoutPhotos"
+                        width: parent.width; store: home.store; all: home.filter.trim() !== ""
+                        edge: Ui.pencil
+                        title: "Without photos"
+                        note: "The streets are drawn from the map. Nobody has shared enough open photos here yet."
+                        regions: home.matching(false)
+                    }
+                    Item { width: 1; height: 12 }
+                    Title { text: "Use a map file"; font.pixelSize: 25 }
+                    Label { width: parent.width; font.pixelSize: 15; text: "Any OpenStreetMap extract ending in .osm.pbf works, for example your own state or city." }
+                    Row {
+                        width: parent.width; spacing: 12
+                        Field { id: file; width: parent.width - add.width - 12; hint: "Path to the file"; onAccepted: add.clicked() }
+                        Btn {
+                            id: add
+                            height: 54; solid: true
+                            text: "Add"; enabled: file.text.trim() !== "" && store.job.active !== true
+                            onClicked: store.call(store.backend.importFile(file.text, ""), function () { file.text = ""; })
+                        }
+                    }
+                    Label {
+                        topPadding: 16; width: parent.width; color: Ui.soft; font.pixelSize: 14
+                        text: "Maps marked \u201con Logos\u201d are registered on the Logos testnet and come from Logos Storage. If no storage node has one, or it isn't registered yet, it comes from Geofabrik. Either way its checksum is verified, and after that you play offline."
+                    }
+                    Label {
+                        width: parent.width; color: Ui.soft; font.pixelSize: 13
+                        text: "Map data \u00a9 OpenStreetMap contributors, ODbL. Photos from Panoramax, credited after each guess. Country shapes from Natural Earth. Lost on Logos " + (store.backend ? store.backend.appVersion : "")
+                    }
                 }
-                Btn { visible: store.regionsState !== "loading" && store.regionsState !== ""; text: "Try again"; onClicked: store.call(store.backend.refreshRegions()) }
-            }
-            RegionList {
-                objectName: "withPhotos"
-                width: parent.width; store: home.store; all: home.filter.trim() !== ""
-                title: "With real photos"
-                note: "You stand inside real 360\u00b0 street photos. The photos come with the map."
-                regions: home.matching(true)
-            }
-            RegionList {
-                objectName: "withoutPhotos"
-                width: parent.width; store: home.store; all: home.filter.trim() !== ""
-                title: "Without photos"
-                note: "The streets are drawn from the map. Nobody has shared enough open photos here yet."
-                regions: home.matching(false)
-            }
-
-            Text { topPadding: 12; text: "Use a map file"; color: Ui.ink; font.pixelSize: 18; font.weight: Font.DemiBold }
-            Text {
-                width: parent.width; wrapMode: Text.Wrap; color: Ui.soft; font.pixelSize: 13
-                text: "Any OpenStreetMap extract ending in .osm.pbf works, for example your own state or city."
-            }
-            Row {
-                width: parent.width; spacing: 8
-                Field { id: file; width: parent.width - add.width - 8; hint: "Path to the file"; onAccepted: add.clicked() }
-                Btn {
-                    id: add
-                    text: "Add"; enabled: file.text.trim() !== "" && store.job.active !== true
-                    onClicked: store.call(store.backend.importFile(file.text, ""), function () { file.text = ""; })
-                }
-            }
-            Text {
-                topPadding: 16; width: parent.width; wrapMode: Text.Wrap; color: Ui.soft; font.pixelSize: 12
-                text: "Map data \u00a9 OpenStreetMap contributors, ODbL. Photos from Panoramax, credited after each guess. Lost on Logos " + (store.backend ? store.backend.appVersion : "")
             }
         }
     }
@@ -155,8 +223,8 @@ Item {
     JobCard {
         id: job
         store: home.store
-        anchors.bottom: parent.bottom; anchors.bottomMargin: 16
+        anchors.bottom: parent.bottom; anchors.bottomMargin: 18
         anchors.horizontalCenter: parent.horizontalCenter
-        width: page.width + 24
+        width: Math.min(parent.width - 24, home.wide + 40)
     }
 }

@@ -1,0 +1,72 @@
+germany|Germany
+france|France
+great-britain|United Kingdom
+italy|Italy
+spain|Spain
+poland|Poland
+netherlands|Netherlands
+belgium|Belgium
+switzerland|Switzerland
+austria|Austria
+czech-republic|Czechia
+sweden|Sweden
+norway|Norway|4
+denmark|Denmark
+finland|Finland
+portugal|Portugal
+greece|Greece
+ireland|Ireland + @United Kingdom:geonunit=Northern Ireland
+hungary|Hungary
+romania|Romania
+bulgaria|Bulgaria
+ukraine|Ukraine
+belarus|Belarus
+turkey|Turkey
+canada|Canada
+mexico|Mexico
+japan|Japan
+south-korea|Republic of Korea
+indonesia|Indonesia
+thailand|Thailand
+vietnam|Vietnam
+malaysia|Malaysia + Singapore + Brunei
+philippines|Philippines
+pakistan|Pakistan
+bangladesh|Bangladesh
+iran|Iran
+australia|Australia
+brazil|Brazil
+argentina|Argentina
+colombia|Colombia
+peru|Peru
+chile|Chile
+south-africa|South Africa
+egypt|Egypt
+nigeria|Nigeria
+kenya|Kenya
+morocco|Morocco
+ethiopia|Ethiopia
+us/california|@United States of America:California
+us/texas|@United States of America:Texas
+us/florida|@United States of America:Florida
+us/new-york|@United States of America:New York
+us/washington|@United States of America:Washington
+us/illinois|@United States of America:Illinois
+us/georgia|@United States of America:Georgia
+us/pennsylvania|@United States of America:Pennsylvania
+india/central-zone|@India:Chhattisgarh,Madhya Pradesh,Uttar Pradesh,Uttarakhand
+india/eastern-zone|@India:Bihar,Jharkhand,Odisha,West Bengal
+india/north-eastern-zone|@India:Arunachal Pradesh,Assam,Manipur,Meghalaya,Mizoram,Nagaland,Sikkim,Tripura
+india/northern-zone|India - @India:Chhattisgarh,Madhya Pradesh,Uttar Pradesh,Uttarakhand,Bihar,Jharkhand,Odisha,West Bengal,Arunachal Pradesh,Assam,Manipur,Meghalaya,Mizoram,Nagaland,Sikkim,Tripura,Andhra Pradesh,Karnataka,Kerala,Tamil Nadu,Telangana,Puducherry,Lakshadweep,Andaman and Nicobar,Goa,Gujarat,Maharashtra,Dadra and Nagar Haveli and Daman and Diu
+india/southern-zone|@India:Andhra Pradesh,Karnataka,Kerala,Tamil Nadu,Telangana,Puducherry
+india/western-zone|@India:Goa,Gujarat,Maharashtra,Dadra and Nagar Haveli and Daman and Diu
+china/guangdong|@China:Guangdong
+china/jiangsu|@China:Jiangsu
+china/shandong|@China:Shandong
+china/zhejiang|@China:Zhejiang
+china/sichuan|@China:Sichuan
+china/henan|@China:Henan
+russia/central-fed-district|@Russia:Belgorod,Bryansk,Ivanovo,Kaluga,Kostroma,Kursk,Lipetsk,Moskovskaya,Moskva,Orel,Ryazan',Smolensk,Tambov,Tula,Tver',Vladimir,Voronezh,Yaroslavl'
+russia/northwestern-fed-district|@Russia:Arkhangel'sk,City of St. Petersburg,Kaliningrad,Karelia,Komi,Leningrad,Murmansk,Nenets,Novgorod,Pskov,Vologda
+russia/volga-fed-district|@Russia:Bashkortostan,Chuvash,Kirov,Mariy-El,Mordovia,Nizhegorod,Orenburg,Penza,Perm',Samara,Saratov,Tatarstan,Udmurt,Ul'yanovsk
+russia/siberian-fed-district|@Russia:Altay,Buryat,Chita,Gorno-Altay,Irkutsk,Kemerovo,Khakass,Krasnoyarsk,Novosibirsk,Omsk,Tomsk,Tuva

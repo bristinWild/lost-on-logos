@@ -1,6 +1,6 @@
 import QtQuick
 
-// Maps to get: a heading and its regions, the first few until asked for all.
+// Maps to get: a heading and its regions as toys, the first few until asked for all.
 Column {
     id: section
     property var store: null
@@ -9,52 +9,79 @@ Column {
     property var regions: []
     property bool all: false
     property bool open: false
-    readonly property int few: 8
+    property color edge: Ui.ink
+    readonly property int across: Math.max(2, Math.floor(width / 235))
+    readonly property int few: Math.max(6, across * 2)
     readonly property bool cut: !all && !open && regions.length > few + 2
+    property bool keep: false           // stays when a search finds nothing in it
+    default property alias beside: extra.data
 
-    visible: regions.length > 0
-    spacing: 10
+    visible: regions.length > 0 || keep
+    spacing: 18
 
     Item {
-        width: parent.width; height: heading.height + 8
-        Text { id: heading; anchors.bottom: parent.bottom; text: section.title; color: Ui.ink; font.pixelSize: 16; font.weight: Font.DemiBold }
-        Text { anchors.baseline: heading.baseline; anchors.left: heading.right; anchors.leftMargin: 8; text: section.regions.length; color: Ui.soft; font.pixelSize: 14 }
-    }
-    Text { width: parent.width; wrapMode: Text.Wrap; text: section.note; color: Ui.soft; font.pixelSize: 13 }
-    Rectangle {
-        width: parent.width; height: list.height + 2; radius: Ui.radius; color: Ui.card; border.color: Ui.line
+        width: parent.width; height: words.height + (extra.below ? extra.height + 12 : 0)
         Column {
-            id: list
-            x: 1; y: 1; width: parent.width - 2
-            Repeater {
-                model: section.cut ? section.regions.slice(0, section.few) : section.regions
-                Item {
-                    id: row
-                    required property var modelData
-                    required property int index
-                    readonly property bool busy: section.store.job.active === true && section.store.job.region === modelData.path
-                    width: list.width; height: 50
-                    Rectangle { visible: row.index > 0; x: 16; width: parent.width - 32; height: 1; color: Ui.line }
-                    Text {
-                        x: 16; anchors.verticalCenter: parent.verticalCenter; width: parent.width - side.width - 40; elide: Text.ElideRight
-                        text: row.modelData.name; color: Ui.ink; font.pixelSize: 15
-                    }
-                    Row {
-                        id: side
-                        anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 12
-                        Text { visible: !row.busy; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 13; text: row.modelData.registered ? "on Logos" : ""; color: Ui.good }
-                        Text {
-                            visible: !row.busy
-                            anchors.verticalCenter: parent.verticalCenter; color: Ui.soft; font.pixelSize: 13
-                            text: row.modelData.size ? Ui.size(row.modelData.size + (row.modelData.photosSize || 0)) : ""
-                        }
-                        Btn { visible: !row.busy; height: 32; text: "Get"; enabled: section.store.job.active !== true; onClicked: section.store.call(section.store.backend.getRegion(row.modelData.path)) }
-                        Bar { visible: row.busy; anchors.verticalCenter: parent.verticalCenter; width: 130; height: 6; value: section.store.job.progress || 0 }
-                        Text { visible: row.busy; width: 36; horizontalAlignment: Text.AlignRight; text: Math.floor((section.store.job.progress || 0) * 100) + "%"; color: Ui.ink; font.pixelSize: 13 }
-                    }
+            id: words
+            width: extra.below ? parent.width : parent.width - extra.width - 20
+            spacing: 4
+            Title { text: section.title }
+            Label { width: parent.width; text: section.regions.length ? section.note : section.all ? "No map by that name here." : "You have all of these." }
+        }
+        Item {
+            id: extra
+            readonly property bool below: section.width < 620 && children.length > 0
+            width: children.length ? (below ? parent.width : 290) : 0; height: children.length ? 50 : 0
+            anchors.right: parent.right; anchors.bottom: parent.bottom
+        }
+    }
+    Grid {
+        width: parent.width; columns: section.across; rowSpacing: 26
+        Repeater {
+            model: section.cut ? section.regions.slice(0, section.few) : section.regions
+            Column {
+                id: toy
+                required property var modelData
+                readonly property bool busy: section.store.job.active === true && section.store.job.region === modelData.path
+                width: section.width / section.across
+                spacing: 3
+                Image {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(190, parent.width); height: width * 0.86; fillMode: Image.PreserveAspectFit
+                    source: Ui.tile(toy.modelData.path); asynchronous: true; smooth: true; mipmap: true
+                    y: hover.hovered ? -4 : 0
+                    scale: hover.hovered ? 1.06 : 1
+                    Behavior on scale { NumberAnimation { duration: 120 } }
+                    HoverHandler { id: hover }
+                }
+                Title {
+                    anchors.horizontalCenter: parent.horizontalCenter; width: parent.width - 12; horizontalAlignment: Text.AlignHCenter
+                    text: toy.modelData.name; font.pixelSize: 22; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 13
+                }
+                Label {
+                    anchors.horizontalCenter: parent.horizontalCenter; width: parent.width; height: 24; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 14
+                    readonly property string big: toy.modelData.size ? Ui.size(toy.modelData.size + (toy.modelData.photosSize || 0)) : ""
+                    text: (toy.modelData.registered ? "on Logos" : "") + (toy.modelData.registered && big ? " \u00b7 " : "") + big
+                }
+                Btn {
+                    visible: !toy.busy
+                    anchors.horizontalCenter: parent.horizontalCenter; width: 88
+                    text: "Get"; edge: section.edge; enabled: section.store.job.active !== true
+                    Accessible.name: "Get " + toy.modelData.name
+                    onClicked: section.store.call(section.store.backend.getRegion(toy.modelData.path))
+                }
+                Bar {
+                    visible: toy.busy
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 150; height: 44; fill: Ui.sun; value: section.store.job.progress || 0
+                    Title { anchors.centerIn: parent; text: Math.floor((section.store.job.progress || 0) * 100) + "%"; font.pixelSize: 20 }
                 }
             }
         }
     }
-    Btn { visible: section.cut; text: "Show all " + section.regions.length; onClicked: section.open = true }
+    Btn {
+        visible: section.cut; anchors.horizontalCenter: parent.horizontalCenter
+        height: 52; face: Ui.mint; edge: section.edge
+        text: "Show all " + section.regions.length; onClicked: section.open = true
+    }
 }

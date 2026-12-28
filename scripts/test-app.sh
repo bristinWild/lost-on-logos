@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 cmake -S tests/app -B build/app -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build build/app -j2
 work="$(mktemp -d)"
-export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" QT_QUICK_BACKEND="${QT_QUICK_BACKEND:-software}" LOGOS_USER_DIR="$work/user" MAP_FILE OSM_LIB
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" QT_QUICK_BACKEND="${QT_QUICK_BACKEND:-software}" LOGOS_USER_DIR="$work/user" MAP_FILE OSM_LIB LOST_ON_LOGOS_OUTLINES="$PWD/src/outlines"
 if [ -n "${LIVE_REGION:-}" ]; then # the real network instead of the local server
   export LOST_ON_LOGOS_PHOTOS="$PWD/src/photos"
   trap 'rm -rf "$work"' EXIT

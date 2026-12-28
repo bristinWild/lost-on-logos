@@ -277,6 +277,8 @@ int main(int argc, char **argv) {
   backend->removePack("file_stop");
   check(backend->removePack("../../etc") != "" && backend->startGame("../x", false, false).contains("error"), "ids are never paths");
   shot("3-maps");
+  if (auto *page = find(view->rootObject(), "page"))
+    for (int y : {520, 1200, 1900}) { page->setProperty("contentY", y); shot(("3-maps-" + QString::number(y)).toUtf8().constData()); }
 
   std::cout << "A game" << std::endl;
   check(click("play"), "Play is there");

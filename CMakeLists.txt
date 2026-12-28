@@ -31,5 +31,8 @@ target_link_libraries(${MODULE_NAME}_module_plugin PRIVATE Qt6::Network Qt6::Gui
 # The photo lists travel inside the plugin.
 file(GLOB PHOTO_LISTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/photos/*.json)
 qt_add_resources(${MODULE_NAME}_module_plugin photo_lists PREFIX /photos BASE src/photos FILES ${PHOTO_LISTS})
+# And so do the shapes behind the guess map.
+file(GLOB OUTLINES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/outlines/*.json)
+qt_add_resources(${MODULE_NAME}_module_plugin outlines PREFIX /outlines BASE src/outlines FILES ${OUTLINES})
 target_compile_definitions(${MODULE_NAME}_module_plugin PRIVATE
     LOST_ON_LOGOS_VERSION="${MODULE_VERSION}")

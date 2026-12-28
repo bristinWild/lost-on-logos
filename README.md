@@ -6,11 +6,12 @@ You wake up in a street somewhere. Look around, walk a little, read the signs, t
 
 A game for [Logos Basecamp](https://github.com/logos-co/logos-basecamp). The maps are OpenStreetMap data that [logos-osm](https://github.com/aegonmyy/logos-osm) distributes over Logos Storage and registers on the LEZ testnet. The streets are real 360° photos from [Panoramax](https://panoramax.fr) in 32 regions, or drawn from the map anywhere. Once they are on your computer, you play offline.
 
-![A street in the game](docs/images/street.png)
+![The maps screen](docs/images/home.png)
+![A drawn street in the game](docs/images/street.png)
 
 ## Playing
 
-1. Choose a country and press **Get**. Regions **with real photos** are listed first: up to 60 real 360° street photos (about 200 MB) come with the map. Everywhere else you play on drawn streets.
+1. Choose a country and press **Get**. Regions **with real photos** are coloured islands and come first: up to 60 real 360° street photos (about 200 MB) come with the map. The others are line drawings, and you play on drawn streets.
 2. The map is checked and turned into up to 120 places to get lost in. One bar shows the whole job.
 3. **Play**: five streets, up to 5,000 points each. Drag or use the arrow keys to look around. On photos the wheel zooms; on drawn streets, click the road or press Up or W to walk.
 4. Click the map to place your pin, then **Guess here**.
@@ -64,6 +65,12 @@ OpenStreetMap has shapes and names, not photos, so this is a drawing: building f
 
 Not drawn yet: buildings and lakes mapped as multipolygon relations, hills, and bridges at their height.
 
+## How it looks
+
+Only what the game draws is a cartoon. The street photos are shown as they were taken.
+
+The islands are the regions' real shapes. The pictures in [src/qml/art](src/qml/art) are drawn by code: [scripts/art/outlines.py](scripts/art/outlines.py) cuts the shapes, [draw.js](scripts/art/draw.js) builds the toys and [render.py](scripts/art/render.py) saves them. The borders of India follow its official map.
+
 ## Building
 
 ```sh
@@ -86,6 +93,7 @@ Add `LIVE_REGION=china/henan` to use the real registry and network instead. How 
 | `LOST_ON_LOGOS_STORAGE` | the storage node to read from |
 | `LOST_ON_LOGOS_GEOFABRIK` | the Geofabrik address |
 | `LOST_ON_LOGOS_PHOTOS` | a folder with other photo lists |
+| `LOST_ON_LOGOS_OUTLINES` | a folder with other map shapes |
 
 ## Roadmap
 
@@ -99,6 +107,6 @@ Add `LIVE_REGION=china/henan` to use the real registry and network instead. How 
 
 ## Licence
 
-Code: [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Map data: © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). Photos: their photographers, under the licence shown with each.
+Code: [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Map data: © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). Photos: their photographers, under the licence shown with each. Region shapes: [Natural Earth](https://www.naturalearthdata.com), public domain. Fonts: Lilita One and Nunito, [SIL OFL 1.1](src/qml/fonts).
 
 An independent community project, not made or endorsed by Logos, OpenStreetMap or Geofabrik.
