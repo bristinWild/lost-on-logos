@@ -3,7 +3,8 @@
 usage: server.py <map.osm.pbf> <registry.json to write> <photo lists folder>   (prints the port)
   switzerland  registered and stored        denmark  registered, not stored
   austria      only on Geofabrik            belgium  checksum doesn't match
-  poland       nowhere
+  poland       the map site answers, but has no such file
+  norway       the map site hangs up without an answer
 """
 import hashlib, http.server, json, os, sys
 
@@ -72,6 +73,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             return self.end_headers()
         if "poland" in p: return self.reply(404)
+        if "norway" in p:
+            self.close_connection = True
+            return
         if p.endswith(".md5"): return self.reply(200, (("f" * 32 if "belgium" in p else md5) + "  x.osm.pbf\n").encode())
         if p.endswith(".osm.pbf"): return self.reply(200, data)
         self.reply(404)

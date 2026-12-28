@@ -68,6 +68,7 @@ private:
     int retries = 0;      // of the direct download
     QString md5;          // what the direct download must match
     bool direct = false;  // second attempt, straight from Geofabrik
+    bool refused = false; // a Geofabrik server turned us away
   };
   void beginJob(const QString &region, const QString &name);
   enum Part { Find, Map, Build, Photo };

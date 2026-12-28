@@ -257,7 +257,9 @@ int main(int argc, char **argv) {
   check(until(idle) && job().value("error").toString() != "" && packs().size() == 3, "wrong bytes are refused");
   shot("2-failed-download");
   backend->getRegion("poland");
-  check(until(idle) && job().value("error").toString().contains("Neither"), "nothing reachable: a plain message");
+  check(until(idle) && job().value("error").toString().contains("not giving out"), "the map site has nothing: the message says so");
+  backend->getRegion("norway");
+  check(until(idle, 60000) && job().value("error").toString().contains("Neither"), "nothing reachable: a plain message");
   registryDown = true;
   backend->removePack("austria");
   backend->getRegion("austria");

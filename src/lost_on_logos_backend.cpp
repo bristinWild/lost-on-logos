@@ -451,6 +451,7 @@ void LostOnLogosBackend::readChecksum(const QString &url, int attempt, const QSt
     // may be refusing, or its IPv6 address unreachable from here. Try each IPv4
     // address in turn.
     const bool answered = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid();
+    if (reply->error() == QNetworkReply::ConnectionRefusedError) m_job.refused = true;
     if (!answered && attempt < 7) {
       log(url + QStringLiteral(": ") + reply->errorString() + QStringLiteral(", trying again"));
       QTimer::singleShot(std::min(attempt, 3) * 1000, this, [this, serial, url, attempt] {
@@ -467,11 +468,14 @@ void LostOnLogosBackend::readChecksum(const QString &url, int attempt, const QSt
       });
       return;
     }
-    const QString md5 = QString::fromLatin1(reply->read(256)).section(' ', 0, 0).trimmed();
+    const QString md5 = QString::fromLatin1(reply->isOpen() ? reply->read(256) : QByteArray()).section(' ', 0, 0).trimmed();
     static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{32}$"));
     if (reply->error() != QNetworkReply::NoError || !hex.match(md5).hasMatch()) {
       log(reply->url().toString() + QStringLiteral(": ") + (reply->error() != QNetworkReply::NoError ? reply->errorString() : QStringLiteral("not a checksum")));
-      failJob(QStringLiteral("Neither Logos Storage nor Geofabrik could be reached. Check your connection and try again."));
+      // Refused means a server was there and said no, so the connection is fine.
+      failJob(reply->error() == QNetworkReply::ConnectionRefusedError || m_job.refused || answered
+                  ? QStringLiteral("Geofabrik, where this map comes from, is not giving out downloads right now. Try again in a few minutes.")
+                  : QStringLiteral("Neither Logos Storage nor Geofabrik could be reached. Check your connection and try again."));
       return;
     }
     if (const auto date = reply->header(QNetworkRequest::LastModifiedHeader).toDateTime(); date.isValid())

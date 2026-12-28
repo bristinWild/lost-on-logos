@@ -14,7 +14,7 @@ test("the maps screen opens", async (app) => {
 });
 
 test("the osm module answers with its regions", async (app) => {
-    await app.waitFor(async () => { await app.expectTexts(["Switzerland", "Get"]); },
+    await app.waitFor(async () => { await app.expectTexts(["With real photos", "Without photos", "Argentina", "Get"]); },
                       { timeout: 90000, interval: 500, description: "the region list" });
 });
 
