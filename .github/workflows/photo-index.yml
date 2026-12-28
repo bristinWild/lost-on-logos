@@ -4,9 +4,6 @@ name: Photo list
 # is an artifact to look at and commit.
 on:
   workflow_dispatch:
-  push:
-    branches: [photos]
-    paths: [scripts/photo-index.py]
 
 jobs:
   list:

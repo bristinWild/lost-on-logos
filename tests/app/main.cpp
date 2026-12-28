@@ -159,6 +159,17 @@ int main(int argc, char **argv) {
     std::cout << "        " << QString(backend->jobJson()).toStdString() << std::endl;
     std::cout << "        " << QString(backend->packsJson()).toStdString() << std::endl;
     check(packs().size() == 1, "the map is playable");
+    if (packs().size() == 1 && packs()[0].toObject().value("photosToGet").toInt() > 0) {
+      const int listed = packs()[0].toObject().value("photosToGet").toInt();
+      check(backend->getPhotos(packs()[0].toObject().value("id").toString()) == "" && until(idle, 1500000), "its photos download");
+      const int here = packs()[0].toObject().value("photos").toInt();
+      std::cout << "        " << here << " of " << listed << " photos kept " << backend->jobJson().toStdString() << std::endl;
+      check(here >= listed / 2, "most of them");
+      const QString id = packs()[0].toObject().value("id").toString();
+      backend->startGame(id, false, true);
+      std::cout << "        " << parse(backend->currentRound()).value("photo").toObject().value("image").toString().size() / 1000 << " KB to the view" << std::endl;
+      std::cout << "        " << backend->guess(0, 0).toStdString() << std::endl;
+    }
     if (packs().size() == 1 && click("play")) {
       for (int round = 1; round <= 5; ++round) {
         until([] { return find(view->rootObject(), "guess") != nullptr; }, 5000);
@@ -217,7 +228,7 @@ int main(int argc, char **argv) {
   backend->cancelJob();
   check(until(idle) && packs().size() <= 5, "cancelling ends the job");
   backend->removePack("file_stop");
-  check(backend->removePack("../../etc") != "" && backend->startGame("../x", false).contains("error"), "ids are never paths");
+  check(backend->removePack("../../etc") != "" && backend->startGame("../x", false, false).contains("error"), "ids are never paths");
   shot("3-maps");
 
   std::cout << "A game" << std::endl;
@@ -251,18 +262,48 @@ int main(int argc, char **argv) {
 
   std::cout << "Rules" << std::endl;
   const QString id = packs()[0].toObject().value("id").toString();
-  backend->startGame(id, true); const QString first = backend->currentRound();
-  backend->startGame(id, true);
+  backend->startGame(id, true, false); const QString first = backend->currentRound();
+  backend->startGame(id, true, false);
   check(first == backend->currentRound(), "the daily game is the same every time");
   backend->guess(std::nan(""), 0);
   check(backend->nextRound() != "", "no skipping without a guess");
   for (int i = 0; i < 5; ++i) backend->guess(50, 11), backend->nextRound();
   const int daily = packs()[0].toObject().value("today").toInt();
   check(daily >= 0 && backend->currentRound().contains("error"), "the daily score is kept, the game is over");
-  backend->startGame(id, true);
+  backend->startGame(id, true, false);
   const QJsonObject perfect = parse(backend->guess(0, 0));
-  backend->startGame(id, true);
+  backend->startGame(id, true, false);
   check(parse(backend->guess(perfect.value("lat").toDouble(), perfect.value("lon").toDouble())).value("score").toInt() == 5000, "the exact spot is 5000 points");
+
+  std::cout << "Photos" << std::endl;
+  auto swiss = [&] { for (const auto &p : packs()) if (p.toObject().value("id") == "switzerland") return p.toObject(); return QJsonObject(); };
+  check(swiss().value("photosToGet").toInt() == 9 && swiss().value("photos").toInt() == 0, "the card offers photos");
+  check(backend->startGame("switzerland", false, true).contains("error"), "no photo game without photos");
+  check(backend->getPhotos("austria") != "" && backend->getPhotos("../x") != "", "none listed: a plain message");
+  backend->getPhotos("denmark");
+  check(until(idle) && job().value("error").toString().contains("photos could not"), "all taken down: a plain message");
+  backend->getPhotos("switzerland");
+  spin(60);
+  backend->cancelJob();
+  check(until(idle) && swiss().value("photos").toInt() == 0, "cancelling leaves nothing");
+  check(backend->getPhotos("switzerland") == "" && until(idle) && swiss().value("photos").toInt() == 7, "seven good photos of nine are kept");
+  view->resize(1200, 760);
+  QMetaObject::invokeMethod(view->rootObject(), "play", Q_ARG(QVariant, "switzerland"), Q_ARG(QVariant, false), Q_ARG(QVariant, true));
+  check(until([] { return find(view->rootObject(), "photo") != nullptr; }), "a photo round opens");
+  QQuickItem *photo = find(view->rootObject(), "photo");
+  spin(1200);
+  shot("photo-1");
+  if (photo) QMetaObject::invokeMethod(photo, "turn", Q_ARG(QVariant, -1000), Q_ARG(QVariant, 0));
+  shot("photo-2-right");
+  if (photo) QMetaObject::invokeMethod(photo, "turn", Q_ARG(QVariant, -1540), Q_ARG(QVariant, 220));
+  shot("photo-3-back-up");
+  const QString r = backend->currentRound();
+  check(!r.contains("Test Person") && !r.contains("\"lat\"") && !r.contains("00000000"), "the round holds no answer or author");
+  check(!QByteArray::fromBase64(parse(r).value("photo").toObject().value("image").toString().section(',', 1).toLatin1()).contains("SECRETPLACE"), "the camera's notes are gone from the file");
+  check(click("guessMap") && click("guess") && until([] { return find(view->rootObject(), "credit") != nullptr; }, 3000), "the photographer is credited with the answer");
+  shot("photo-4-answer");
+  check(until([] { return find(view->rootObject(), "score") != nullptr; }, 1000), "with a score");
+  backend->startGame("switzerland", false, false);
   view->resize(420, 760);
   shot("10-narrow");
   {

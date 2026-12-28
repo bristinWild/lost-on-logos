@@ -4,19 +4,20 @@
 
 You wake up in a street somewhere. Look around, walk a little, read the signs, then find yourself on the map.
 
-A game for [Logos Basecamp](https://github.com/logos-co/logos-basecamp). The streets are real: they are drawn from OpenStreetMap data that [logos-osm](https://github.com/aegonmyy/logos-osm) distributes over Logos Storage and registers on the LEZ testnet. Once a map is on your computer, you play offline.
+A game for [Logos Basecamp](https://github.com/logos-co/logos-basecamp). The maps are OpenStreetMap data that [logos-osm](https://github.com/aegonmyy/logos-osm) distributes over Logos Storage and registers on the LEZ testnet. The streets are real 360° photos from [Panoramax](https://panoramax.fr) in 32 regions, or drawn from the map anywhere. Once they are on your computer, you play offline.
 
 ![A street in the game](docs/images/street.png)
 
 ## Playing
 
 1. Choose a country and press **Get**. The map is downloaded, checked, and turned into up to 120 places to get lost in.
-2. **Play**: five streets, up to 5,000 points each. Drag or use the arrow keys to look around; click the road, or press Up or W, to walk.
-3. Click the map to place your pin, then **Guess here**.
+2. If the card offers **Get photos**, that adds up to 60 real 360° street photos (about 200 MB). Without them you play on drawn streets.
+3. **Play**: five streets, up to 5,000 points each. Drag or use the arrow keys to look around. On photos the wheel zooms; on drawn streets, click the road or press Up or W to walk.
+4. Click the map to place your pin, then **Guess here**.
 
 **Daily** gives everyone with the same version of a map the same five streets each day. Your first try is the one that counts.
 
-Names that would give the answer away (the town you are in and places within 25 km) are hidden on signs: "Commissariat de •••".
+On drawn streets, names that would give the answer away (the town you are in and places within 25 km) are hidden on signs: "Commissariat de •••". Photos are shown as they are, so a road sign may help you.
 
 You can also play on any `.osm.pbf` file you already have, for example your own state from [Geofabrik](https://download.geofabrik.de).
 
@@ -45,6 +46,17 @@ Every call goes through `modules().osm.invokeOpJson` ([src/lost_on_logos_backend
 
 If a region isn't registered, or no storage node is serving it, the game reads Geofabrik's published checksum and has the osm module fetch from Geofabrik and verify against that. The map's card always says where it came from.
 
+## Photos
+
+Panoramax is a federation of open photo servers run by OpenStreetMap communities, public bodies and individuals; anyone can run one. The game carries a list of chosen photos ([src/photos](src/photos)): 360° only, taken by day, under CC BY-SA 4.0, CC BY 4.0, CC0 or Licence Ouverte 2.0. The list is made from Panoramax's weekly export by [scripts/photo-index.py](scripts/photo-index.py), so nobody's server is searched.
+
+- Photos are downloaded only when you press **Get photos**, one at a time, straight from the server that hosts each one. Those servers see your IP address, as with any download. Nothing is contacted while you play.
+- They are resized to 4096 x 2048 and saved again, which removes the camera's notes such as its position.
+- The photographer, licence and server are shown with each answer, not before it, because a name can give the place away.
+- Faces and number plates are blurred by Panoramax. To have a photo taken down, use the report button on its page there; the game skips photos that are gone.
+
+There are none for India, most of Africa and much of Asia yet. Panoramax takes contributions from anyone.
+
 ## What it draws, and what it can't
 
 OpenStreetMap has shapes and names, not photos, so this is a drawing: building footprints raised to their mapped height, roads, water, parks, trees, and the names of shops and streets. Where a building's height isn't mapped, it is estimated. Places with too little detail are left out.
@@ -72,17 +84,20 @@ Add `LIVE_REGION=china/henan` to use the real registry and network instead. How 
 | `LOST_ON_LOGOS_REGISTRY` | the registry's program account |
 | `LOST_ON_LOGOS_STORAGE` | the storage node to read from |
 | `LOST_ON_LOGOS_GEOFABRIK` | the Geofabrik address |
+| `LOST_ON_LOGOS_PHOTOS` | a folder with other photo lists |
 
 ## Roadmap
 
 - [x] Generated street view, guess map, daily game
 - [x] Maps through the osm module, or from a file
+- [x] Real 360° photos from Panoramax
+- [ ] Photo packs over Logos Storage, and ones made by the community
 - [ ] Challenge a friend over Logos Delivery: same map, same streets
 - [ ] Multipolygon buildings and lakes
 - [ ] Windows and Android packages
 
 ## Licence
 
-Code: [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Map data: © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright).
+Code: [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Map data: © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). Photos: their photographers, under the licence shown with each.
 
 An independent community project, not made or endorsed by Logos, OpenStreetMap or Geofabrik.

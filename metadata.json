@@ -1,11 +1,11 @@
 {
   "name": "lost_on_logos",
   "display_name": "Lost on Logos",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "ui_qml",
   "interface": "universal",
   "category": "games",
-  "description": "You are standing in a street somewhere. Look around, walk a little, read the signs, then guess where you are on the map. Streets are drawn from OpenStreetMap data fetched and verified through the osm module (Logos Storage and the LEZ registry); after that the game runs offline.",
+  "description": "You are standing in a street somewhere. Look around, walk a little, read the signs, then guess where you are on the map. Maps are OpenStreetMap data fetched and verified through the osm module (Logos Storage and the LEZ registry). Streets are real 360 degree photos from Panoramax, the open photo commons, in 32 regions, or drawn from the map anywhere. Once downloaded, it plays offline.",
   "main": "lost_on_logos_plugin",
   "icon": "src/icons/icon.png",
   "view": "qml/Main.qml",
