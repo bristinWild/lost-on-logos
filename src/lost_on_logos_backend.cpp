@@ -356,19 +356,22 @@ void LostOnLogosBackend::readChecksum(const QString &url, int attempt, const QSt
   QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, serial, url, attempt] {
     reply->deleteLater();
     if (serial != m_job.serial || !m_job.active) return;
-    // No answer at all (as opposed to "no such file"): Qt may insist on an IPv6
-    // address on a network without IPv6, so ask again over IPv4.
+    // No answer at all (as opposed to "no such file"): one of the site's servers
+    // may be refusing, or its IPv6 address unreachable from here. Try each IPv4
+    // address in turn.
     const bool answered = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid();
-    if (!answered && attempt < 4) {
+    if (!answered && attempt < 7) {
       log(url + QStringLiteral(": ") + reply->errorString() + QStringLiteral(", trying again"));
-      QTimer::singleShot(attempt * 1000, this, [this, serial, url, attempt] {
+      QTimer::singleShot(std::min(attempt, 3) * 1000, this, [this, serial, url, attempt] {
         if (serial != m_job.serial || !m_job.active) return;
         QHostInfo::lookupHost(QUrl(url).host(), this, [this, serial, url, attempt](const QHostInfo &info) {
           if (serial != m_job.serial || !m_job.active) return;
-          QString ipv4;
+          QStringList ipv4;
           for (const QHostAddress &a : info.addresses())
-            if (a.protocol() == QAbstractSocket::IPv4Protocol) { ipv4 = a.toString(); break; }
-          readChecksum(url, attempt + 1, ipv4);
+            if (a.protocol() == QAbstractSocket::IPv4Protocol) ipv4 << a.toString();
+          ipv4.sort(); // the answer's order may change from one lookup to the next
+          log(QStringLiteral("addresses: ") + ipv4.join(QStringLiteral(", ")));
+          readChecksum(url, attempt + 1, ipv4.isEmpty() ? QString() : ipv4.at((attempt - 1) % ipv4.size()));
         });
       });
       return;

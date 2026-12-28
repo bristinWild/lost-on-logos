@@ -34,6 +34,9 @@ jobs:
         if: github.event_name != 'pull_request'
         continue-on-error: true
         run: |
+          getent ahosts download.geofabrik.de | awk '{print $1}' | sort -u | while read -r ip; do
+            echo "$ip $(curl -sS -o /dev/null -m 10 -w '%{http_code}' --resolve "download.geofabrik.de:443:$ip" https://download.geofabrik.de/asia/china/henan-latest.osm.pbf.md5 2>&1 | tr '\n' ' ')"
+          done
           LIVE_REGION=china/henan SHOTS=$PWD/shots OSM_LIB=$PWD/build/data/liblogos_osm.so MAP_FILE=/dev/null ./scripts/test-app.sh
       - uses: actions/upload-artifact@v4
         if: always()
