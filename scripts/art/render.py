@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""build/art/*.svg -> src/qml/art/*.png at twice their size. Needs playwright with Chrome, and pngquant."""
+"""build/art/*.svg -> src/qml/art/*.png at twice their size, and icon.js -> src/icons/icon.png. Needs playwright with Chrome, and pngquant."""
 import glob, os, subprocess
 from playwright.sync_api import sync_playwright
 
@@ -18,4 +18,7 @@ with sync_playwright() as p:
         t = os.path.join(out, os.path.basename(f)[:-3] + "png")
         page.screenshot(path=t, omit_background=True)
         subprocess.run(["pngquant", "--force", "--speed", "1", "--quality", "70-95", "--output", t, t], check=True)
+    page = b.new_page(viewport={"width": 512, "height": 512}, device_scale_factor=0.5)
+    page.set_content('<body style="margin:0">' + subprocess.check_output(["node", root + "/scripts/art/icon.js"], text=True))
+    page.screenshot(path=root + "/src/icons/icon.png", omit_background=True)
     b.close()
