@@ -14,7 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install --break-system-packages duckdb
-      - run: ./scripts/photo-index.py --columns
+      - run: ./scripts/photo-index.py
+      - name: Show the lists
+        run: |
+          python3 -c "
+          import glob, json
+          for f in sorted(glob.glob('src/photos/*.json')):
+              d = json.load(open(f))
+              for p in d['photos']: print('PHOTO', d['region'], json.dumps(p, ensure_ascii=False))"
       - uses: actions/upload-artifact@v4
         with:
           name: photos
