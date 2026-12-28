@@ -335,6 +335,7 @@ void LostOnLogosBackend::fetchDirect(const QString &why) {
   if (!m_net) m_net = new QNetworkAccessManager(this);
   QNetworkRequest req{QUrl(url + QStringLiteral(".md5"))};
   req.setTransferTimeout(20000);
+  req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("LostOnLogos/" LOST_ON_LOGOS_VERSION));
   QNetworkReply *reply = m_net->get(req);
   const int serial = m_job.serial;
   QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, serial] {
@@ -343,6 +344,7 @@ void LostOnLogosBackend::fetchDirect(const QString &why) {
     const QString md5 = QString::fromLatin1(reply->read(256)).section(' ', 0, 0).trimmed();
     static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{32}$"));
     if (reply->error() != QNetworkReply::NoError || !hex.match(md5).hasMatch()) {
+      log(reply->url().toString() + QStringLiteral(": ") + (reply->error() != QNetworkReply::NoError ? reply->errorString() : QStringLiteral("not a checksum")));
       failJob(QStringLiteral("Neither Logos Storage nor Geofabrik could be reached. Check your connection and try again."));
       return;
     }

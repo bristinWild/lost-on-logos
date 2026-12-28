@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
   // LIVE_REGION=china/henan: the real registry, storage node and Geofabrik.
   if (const QString live = qEnvironmentVariable("LIVE_REGION"); !live.isEmpty()) {
     std::cout << "Live: " << live.toStdString() << std::endl;
-    check(until([&] { return backend->regionsState() != "loading"; }, 180000), "the registry answers");
+    check(until([&] { return !backend->regionsState().isEmpty() && backend->regionsState() != "loading"; }, 180000), "the registry answers");
     std::cout << "        registry: " << backend->regionsState().toStdString() << std::endl;
     int registered = 0;
     for (const auto &r : QJsonDocument::fromJson(backend->regionsJson().toUtf8()).array()) registered += r.toObject().value("registered").toBool();
