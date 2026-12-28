@@ -69,6 +69,7 @@ private:
   void lookUp();
   void fetch(const QString &cid, const QString &md5);
   void fetchDirect(const QString &why);
+  void readChecksum(const QString &url, int attempt);
   void pollFetch();
   void build();
   void finishBuild(const QString &error, bool cancelled);

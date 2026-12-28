@@ -332,15 +332,29 @@ void LostOnLogosBackend::fetchDirect(const QString &why) {
     if (v.toObject().value("path").toString() == m_job.region) url = v.toObject().value("url").toString();
   if (const QString base = qEnvironmentVariable("LOST_ON_LOGOS_GEOFABRIK"); !base.isEmpty())
     url.replace(QStringLiteral("https://download.geofabrik.de"), base);
+  readChecksum(url + QStringLiteral(".md5"), 1);
+}
+
+void LostOnLogosBackend::readChecksum(const QString &url, int attempt) {
   if (!m_net) m_net = new QNetworkAccessManager(this);
-  QNetworkRequest req{QUrl(url + QStringLiteral(".md5"))};
+  QNetworkRequest req{QUrl(url)};
   req.setTransferTimeout(20000);
   req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("LostOnLogos/" LOST_ON_LOGOS_VERSION));
   QNetworkReply *reply = m_net->get(req);
   const int serial = m_job.serial;
-  QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, serial] {
+  QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, serial, url, attempt] {
     reply->deleteLater();
     if (serial != m_job.serial || !m_job.active) return;
+    // No answer at all (as opposed to "no such file"): often one bad route,
+    // such as IPv6 on a network without it. Worth asking again.
+    const bool answered = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid();
+    if (!answered && attempt < 5) {
+      log(url + QStringLiteral(": ") + reply->errorString() + QStringLiteral(", trying again"));
+      QTimer::singleShot(attempt * 1000, this, [this, serial, url, attempt] {
+        if (serial == m_job.serial && m_job.active) readChecksum(url, attempt + 1);
+      });
+      return;
+    }
     const QString md5 = QString::fromLatin1(reply->read(256)).section(' ', 0, 0).trimmed();
     static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{32}$"));
     if (reply->error() != QNetworkReply::NoError || !hex.match(md5).hasMatch()) {
