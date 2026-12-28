@@ -9,7 +9,7 @@ if (!root) throw new Error("run through `nix build .#integration-test -L`");
 const { test, run } = await import(resolve(root, "test-framework/framework.mjs"));
 
 test("the maps screen opens", async (app) => {
-    await app.waitFor(async () => { await app.expectTexts(["Lost on Logos", "Get your first map"]); },
+    await app.waitFor(async () => { await app.expectTexts(["Lost on\nLogos", "Get your first map"]); },
                       { timeout: 60000, interval: 500, description: "the first screen" });
 });
 
