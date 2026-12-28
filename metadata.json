@@ -1,7 +1,7 @@
 {
   "name": "lost_on_logos",
   "display_name": "Lost on Logos",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "ui_qml",
   "interface": "universal",
   "category": "games",

@@ -60,6 +60,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         p = self.path
         if p.startswith("/pano/"):  # street photos: "gone" is taken down, "bad" is not a photo
             return self.reply(404) if "gone" in p else self.reply(200, b"not a photo") if "bad" in p else self.reply(200, PANO)
+        if "zStall" in p:
+            import time
+            time.sleep(60)
+            return self.reply(404)
         if p.startswith("/api/storage/v1/data"):
             return self.reply(200, data) if "/zStored" in p else self.reply(200, b'{"content":[]}') if p.split("?")[0].endswith("/data") else self.reply(404)
         if "austria" in p and "/moved/" not in p:  # Geofabrik redirects some regions

@@ -35,6 +35,7 @@ static QJsonObject parse(const QString &s) { return QJsonDocument::fromJson(s.to
 static QJsonObject registry;
 static bool registryDown = false;
 static QStringList calls;
+static QString storage; // "" real, or "down"
 void Osm::invokeOpJsonAsync(const QString &name, const QString &args, std::function<void(QString)> done) {
   calls << name;
   const QJsonObject a = parse(args);
@@ -56,6 +57,7 @@ void Osm::invokeOpJsonAsync(const QString &name, const QString &args, std::funct
     }
     return answer({{"ok", true}, {"result", QJsonObject{{"statuses", st}, {"error_count", 0}}}});
   }
+  if (name == "storage_status" && storage == "down") return answer({{"ok", true}, {"result", QJsonObject{{"source", "public"}, {"local_reachable", false}, {"public_reachable", false}}}});
   using Invoke = char *(*)(const char *, const char *);
   using Free = void (*)(char *);
   static void *lib = dlopen(qgetenv("OSM_LIB").constData(), RTLD_NOW);
@@ -141,6 +143,18 @@ int main(int argc, char **argv) {
   check(view->status() == QQuickView::Ready, "the view loads");
   auto job = [&] { return parse(backend->jobJson()); };
   auto packs = [&] { return QJsonDocument::fromJson(backend->packsJson().toUtf8()).array(); };
+  // The bar: there at once, whole-job, never backwards.
+  double bar = -1; bool barFalls = false, barMissing = false; QStringList steps;
+  QObject::connect(backend.get(), &LostOnLogosSimpleSource::jobJsonChanged, view, [&](const QString &j) {
+    const QJsonObject o = parse(j);
+    if (!o.value("active").toBool()) { bar = -1; return; }
+    const double v = o.value("progress").toDouble(-1);
+    barMissing |= v < 0 || v > 1;
+    barFalls |= v < bar;
+    bar = v;
+    const QString step = QString::number(o.value("part").toInt()) + "/" + QString::number(o.value("parts").toInt()) + " " + o.value("step").toString();
+    if (steps.isEmpty() || steps.last() != step) steps << step;
+  });
   auto idle = [&] { return !job().value("active").toBool(); };
 
   backend->start(&modules);
@@ -155,13 +169,16 @@ int main(int argc, char **argv) {
     shot("live-maps");
     check(backend->getRegion(live) == "", "the download starts");
     QString step;
-    check(until([&] { if (const QString s = job().value("step").toString(); s != step) std::cout << "        " << (step = s).toStdString() << std::endl; return idle(); }, 1500000), "it ends");
+    QElapsedTimer clock; clock.start();
+    check(until([&] { if (const QString s = job().value("step").toString(); s != step) std::cout << "        " << clock.elapsed() / 1000 << " s  " << int(job().value("progress").toDouble() * 100) << "%  " << (step = s).toStdString() << std::endl; return idle(); }, 1500000), "it ends");
+    check(!barFalls && !barMissing, "the bar never goes back");
     std::cout << "        " << QString(backend->jobJson()).toStdString() << std::endl;
     std::cout << "        " << QString(backend->packsJson()).toStdString() << std::endl;
     check(packs().size() == 1, "the map is playable");
-    if (packs().size() == 1 && packs()[0].toObject().value("photosToGet").toInt() > 0) {
-      const int listed = packs()[0].toObject().value("photosToGet").toInt();
-      check(backend->getPhotos(packs()[0].toObject().value("id").toString()) == "" && until(idle, 1500000), "its photos download");
+    int listed = 0;
+    for (const auto &v : QJsonDocument::fromJson(backend->regionsJson().toUtf8()).array())
+      if (v.toObject().value("path") == live) listed = v.toObject().value("photos").toInt();
+    if (packs().size() == 1 && listed > 0) {
       const int here = packs()[0].toObject().value("photos").toInt();
       std::cout << "        " << here << " of " << listed << " photos kept " << backend->jobJson().toStdString() << std::endl;
       check(here >= listed / 2, "most of them");
@@ -198,14 +215,42 @@ int main(int argc, char **argv) {
 
   check(backend->getRegion("nowhere") != "", "an unknown region is refused");
   check(backend->getRegion("switzerland") == "", "a registered region starts downloading");
+  check(job().value("active").toBool() && job().value("progress").toDouble(-1) >= 0, "the bar is there at once");
   check(backend->getRegion("denmark") != "", "a second download waits");
+  shot("2-downloading");
   check(until(idle), "the job ends");
   std::cout << "        " << backend->jobJson().toStdString() << std::endl;
   check(packs().size() == 1 && packs()[0].toObject().value("source") == "Logos Storage", "it came from Logos Storage");
+  check(packs()[0].toObject().value("photos").toInt() == 7, "its photos came with it");
+  for (const QString &x : steps) std::cout << "        " << x.toStdString() << std::endl;
+  check(!barFalls && !barMissing, "the bar never goes back");
+  {
+    int with = 0;
+    for (const auto &v : QJsonDocument::fromJson(backend->regionsJson().toUtf8()).array()) with += v.toObject().value("photos").toInt() > 0;
+    check(with == 2 && find(view->rootObject(), "withPhotos") && find(view->rootObject(), "withoutPhotos"), "regions with and without photos are listed apart");
+  }
   check(QDir(qEnvironmentVariable("LOGOS_USER_DIR") + "/module_data/lost_on_logos/osm/maps").entryList({"*.pbf"}).isEmpty(), "the big download is deleted afterwards");
 
   backend->getRegion("denmark");
   check(until(idle) && packs().size() == 2 && packs()[0].toObject().value("source") == "Geofabrik", "registered but no longer stored: Geofabrik takes over");
+  check(job().value("error").toString().contains("map is ready"), "its photos are gone: the map stays, with a plain message");
+  {
+    backend->removePack("austria");
+    QElapsedTimer t; t.start();
+    registry.insert("austria", QJsonObject{{"cid", "zStall"}, {"checksum", QString(32, '0')}, {"version", 20261201}});
+    backend->getRegion("austria");
+    check(until(idle, 60000) && packs().size() == 3 && t.elapsed() < 15000 && packs()[0].toObject().value("source") == "Geofabrik", "a storage node that never sends is given up on");
+    std::cout << "        after " << t.elapsed() / 1000 << " s" << std::endl;
+    storage = "down";
+    backend->removePack("austria");
+    calls.clear(); t.restart();
+    backend->getRegion("austria");
+    check(until(idle) && packs().size() == 3 && calls.count("fetch") == 1, "no storage node up: it isn't even tried");
+    std::cout << "        after " << t.elapsed() << " ms" << std::endl;
+    storage = "";
+    backend->removePack("austria");
+    registry.remove("austria");
+  }
   backend->getRegion("austria");
   check(until(idle) && packs().size() == 3, "not registered: Geofabrik, through its redirect");
   backend->getRegion("belgium");
@@ -277,7 +322,7 @@ int main(int argc, char **argv) {
 
   std::cout << "Photos" << std::endl;
   auto swiss = [&] { for (const auto &p : packs()) if (p.toObject().value("id") == "switzerland") return p.toObject(); return QJsonObject(); };
-  check(swiss().value("photosToGet").toInt() == 9 && swiss().value("photos").toInt() == 0, "the card offers photos");
+  check(QDir(qEnvironmentVariable("LOGOS_USER_DIR") + "/module_data/lost_on_logos/photos/switzerland").removeRecursively() && !backend->startGame("switzerland", false, false).contains("error"), "drawn streets work on a map with photos");
   check(backend->startGame("switzerland", false, true).contains("error"), "no photo game without photos");
   check(backend->getPhotos("austria") != "" && backend->getPhotos("../x") != "", "none listed: a plain message");
   backend->getPhotos("denmark");

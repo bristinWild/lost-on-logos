@@ -10,19 +10,21 @@ class LostOnLogos
     PROP(QString packsJson="[]" READONLY)
 
     // Every region the osm module knows:
-    // [{path, name, parent, registered, version, size, installed}]
+    // [{path, name, parent, registered, version, size, photos, photosSize,
+    // installed}]
     PROP(QString regionsJson="[]" READONLY)
 
     // "" | "loading" | "ready" | an error message
     PROP(QString regionsState="" READONLY)
 
-    // The download or build under way: {active, name, step, progress (0..1, -1
-    // when unknown), detail, error}
+    // The download or build under way: {active, name, region, step, part,
+    // parts, progress (0..1 over the whole job), detail, error}
     PROP(QString jobJson="{}" READONLY)
 
     SLOT(QString refreshRegions())
 
-    // Fetch a region through the osm module, then build its game pack.
+    // Fetch a region through the osm module, build its game pack, then
+    // download its street photos if there are any.
     SLOT(QString getRegion(QString path))
 
     // Build a pack from an .osm.pbf already on this computer.

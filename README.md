@@ -10,8 +10,8 @@ A game for [Logos Basecamp](https://github.com/logos-co/logos-basecamp). The map
 
 ## Playing
 
-1. Choose a country and press **Get**. The map is downloaded, checked, and turned into up to 120 places to get lost in.
-2. If the card offers **Get photos**, that adds up to 60 real 360° street photos (about 200 MB). Without them you play on drawn streets.
+1. Choose a country and press **Get**. Regions **with real photos** are listed first: up to 60 real 360° street photos (about 200 MB) come with the map. Everywhere else you play on drawn streets.
+2. The map is checked and turned into up to 120 places to get lost in. One bar shows the whole job.
 3. **Play**: five streets, up to 5,000 points each. Drag or use the arrow keys to look around. On photos the wheel zooms; on drawn streets, click the road or press Up or W to walk.
 4. Click the map to place your pin, then **Guess here**.
 
@@ -42,6 +42,7 @@ Every call goes through `modules().osm.invokeOpJson` ([src/lost_on_logos_backend
 | `regions` | the list of regions |
 | `lookup_bulk`, `sizes` | which are registered on chain, and how big they are |
 | `lookup` | the CID and checksum of the chosen region |
+| `storage_status` | whether a storage node is up, before downloading |
 | `fetch` (as a job), `job_status`, `cancel_job` | the download from Logos Storage, verified against the registered checksum |
 
 If a region isn't registered, or no storage node is serving it, the game reads Geofabrik's published checksum and has the osm module fetch from Geofabrik and verify against that. The map's card always says where it came from.
@@ -50,7 +51,7 @@ If a region isn't registered, or no storage node is serving it, the game reads G
 
 Panoramax is a federation of open photo servers run by OpenStreetMap communities, public bodies and individuals; anyone can run one. The game carries a list of chosen photos ([src/photos](src/photos)): 360° only, taken by day, under CC BY-SA 4.0, CC BY 4.0, CC0 or Licence Ouverte 2.0. The list is made from Panoramax's weekly export by [scripts/photo-index.py](scripts/photo-index.py), so nobody's server is searched.
 
-- Photos are downloaded only when you press **Get photos**, one at a time, straight from the server that hosts each one. Those servers see your IP address, as with any download. Nothing is contacted while you play.
+- Photos are downloaded with a map, one at a time, straight from the server that hosts each one. Those servers see your IP address, as with any download. Nothing is contacted while you play.
 - They are resized to 4096 x 2048 and saved again, which removes the camera's notes such as its position.
 - The photographer, licence and server are shown with each answer, not before it, because a name can give the place away.
 - Faces and number plates are blurred by Panoramax. To have a photo taken down, use the report button on its page there; the game skips photos that are gone.

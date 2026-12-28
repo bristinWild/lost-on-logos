@@ -50,9 +50,9 @@ protected:
 private:
   // One call into the osm module. `done` gets its "result", or an error.
   using OsmDone = std::function<void(const QJsonObject &result, const QString &error)>;
-  void osm(const QString &op, QJsonObject args, OsmDone done);
+  void osm(const QString &op, QJsonObject args, OsmDone done, const char *session = nullptr);
 
-  void withSession(std::function<void(const QString &error)> then);
+  void withSession(std::function<void(const QString &error)> then, bool direct = false);
   void loadStatuses(int from);
   void loadSizes();
   void publishRegions();
@@ -63,15 +63,18 @@ private:
     int serial = 0; // replies for an older job are ignored
     QString region, name, version, source, osmJob, file;
     bool ownFile = false; // downloaded by us: delete after building
-    int misses = 0;
+    int misses = 0, waits = 0;
+    double mapBytes = 0, photoBytes = 0, shown = 0;
     int retries = 0;      // of the direct download
     QString md5;          // what the direct download must match
     bool direct = false;  // second attempt, straight from Geofabrik
   };
   void beginJob(const QString &region, const QString &name);
-  void setStep(const QString &step, double progress = -1, const QString &detail = {});
+  enum Part { Find, Map, Build, Photo };
+  void setStep(Part part, const QString &step, double done = 0, const QString &detail = {});
   void failJob(const QString &message);
   void lookUp();
+  void askStorage(const QString &cid, const QString &md5);
   void fetch(const QString &cid, const QString &md5);
   void fetchDirect(const QString &why);
   void readChecksum(const QString &url, int attempt, const QString &ipv4 = {}, int hops = 0);
@@ -83,6 +86,7 @@ private:
   // are here, and fetching the rest.
   QJsonArray photosFor(const QString &id, const QJsonObject &pack) const;
   QJsonArray photosHere(const QString &id) const;
+  void startPhotos(const QString &id, const QJsonArray &photos);
   void nextPhoto();
   void keepPhoto(const QJsonObject &photo, const QByteArray &bytes);
 
@@ -93,7 +97,7 @@ private:
   void saveStats();
 
   QJsonArray m_regions;
-  bool m_sessionOpen = false, m_loadingRegions = false;
+  bool m_sessionOpen = false, m_directOpen = false, m_loadingRegions = false;
   Job m_job;
   QTimer *m_poll = nullptr;
   QNetworkAccessManager *m_net = nullptr;

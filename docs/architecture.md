@@ -39,7 +39,7 @@ A map can be any file from disk. The PBF reader checks every length and index, l
 
 ## Falling back to Geofabrik
 
-`fetch` in the osm module can fall back to Geofabrik itself, but it checks today's file against the registered checksum, which fails after a full download once Geofabrik has published a newer one. So the first attempt is storage only. If that fails, the backend reads Geofabrik's current `.md5` and calls `fetch` again with that checksum.
+`fetch` in the osm module can fall back to Geofabrik itself, but it checks today's file against the registered checksum, which fails after a full download once Geofabrik has published a newer one. So the first attempt is storage only, and only after a storage node has sent the first bytes: osm retries a dead node for two minutes and can't be interrupted while one stays silent. If there is no such node, the backend reads Geofabrik's current `.md5` and calls `fetch` with that checksum, in a second session whose storage is in memory and empty, so osm goes to Geofabrik at once.
 
 ## Drawing
 

@@ -8,16 +8,16 @@ Item {
     property string filter: ""
     property string removing: ""
 
-    readonly property var shown: {
+    function matching(withPhotos) {
         var f = filter.trim().toLowerCase();
-        return store.regions.filter(function (r) { return !r.installed && (!f || (r.name + " " + r.path).toLowerCase().indexOf(f) >= 0); })
+        return store.regions.filter(function (r) { return !r.installed && (r.photos > 0) === withPhotos && (!f || (r.name + " " + r.path).toLowerCase().indexOf(f) >= 0); })
             .sort(function (a, b) { return (b.registered ? 1 : 0) - (a.registered ? 1 : 0) || (a.name < b.name ? -1 : 1); });
     }
 
     Rectangle { anchors.fill: parent; color: Ui.paper }
     Flickable {
         anchors.fill: parent
-        contentHeight: page.height + 80
+        contentHeight: page.height + 80 + (job.visible ? job.height + 16 : 0)
         boundsBehavior: Flickable.StopAtBounds
         Column {
             id: page
@@ -31,46 +31,6 @@ Item {
                 width: parent.width; wrapMode: Text.Wrap; lineHeight: 1.3
                 text: "You wake up in a street somewhere. Look around, walk a little, read the signs, and find yourself on the map."
                 color: Ui.soft; font.pixelSize: 15
-            }
-
-            // Something is being prepared, or it failed.
-            Rectangle {
-                visible: store.job.active === true || !!store.job.error
-                width: parent.width; height: jobBox.implicitHeight + 28; radius: Ui.radius; color: Ui.card; border.color: Ui.line
-                Column {
-                    id: jobBox
-                    x: 16; y: 14; width: parent.width - 32 - jobBtn.width - 12
-                    spacing: 6
-                    Text { width: parent.width; elide: Text.ElideRight; text: store.job.name || ""; color: Ui.ink; font.pixelSize: 15; font.weight: Font.DemiBold }
-                    Text {
-                        width: parent.width; wrapMode: Text.Wrap
-                        text: store.job.error || (store.job.step || "") + (store.job.detail ? " \u00b7 " + store.job.detail : "")
-                        color: store.job.error ? Ui.accentDark : Ui.soft; font.pixelSize: 13
-                    }
-                    Rectangle {
-                        visible: store.job.active === true
-                        width: parent.width; height: 4; radius: 2; color: Ui.line; clip: true
-                        Rectangle {
-                            id: fill
-                            readonly property bool known: store.job.progress >= 0
-                            height: 4; radius: 2; color: Ui.accent
-                            width: known ? parent.width * store.job.progress : parent.width * 0.25
-                            x: known ? 0 : slide.at * parent.width * 0.75
-                            QtObject { id: slide; property real at: 0 }
-                            SequentialAnimation {
-                                running: store.job.active === true && !fill.known; loops: Animation.Infinite
-                                NumberAnimation { target: slide; property: "at"; from: 0; to: 1; duration: 900; easing.type: Easing.InOutQuad }
-                                NumberAnimation { target: slide; property: "at"; from: 1; to: 0; duration: 900; easing.type: Easing.InOutQuad }
-                            }
-                        }
-                    }
-                }
-                Btn {
-                    id: jobBtn
-                    anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
-                    text: store.job.active ? "Cancel" : "Dismiss"
-                    onClicked: store.job.active ? store.call(store.backend.cancelJob()) : store.job = ({})
-                }
             }
 
             Text { visible: store.packs.length > 0; topPadding: 12; text: "Your maps"; color: Ui.ink; font.pixelSize: 18; font.weight: Font.DemiBold }
@@ -155,36 +115,19 @@ Item {
                 }
                 Btn { visible: store.regionsState !== "loading" && store.regionsState !== ""; text: "Try again"; onClicked: store.call(store.backend.refreshRegions()) }
             }
-            Rectangle {
-                width: parent.width; height: list.height + 2; radius: Ui.radius; color: Ui.card; border.color: Ui.line
-                visible: home.shown.length > 0
-                Column {
-                    id: list
-                    x: 1; y: 1; width: parent.width - 2
-                    Repeater {
-                        model: home.shown
-                        Item {
-                            id: row
-                            required property var modelData
-                            required property int index
-                            width: list.width; height: 50
-                            Rectangle { visible: row.index > 0; x: 16; width: parent.width - 32; height: 1; color: Ui.line }
-                            Text {
-                                x: 16; anchors.verticalCenter: parent.verticalCenter
-                                text: row.modelData.name; color: Ui.ink; font.pixelSize: 15
-                            }
-                            Row {
-                                anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 12
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 13
-                                    text: row.modelData.registered ? "on Logos" : ""; color: Ui.good
-                                }
-                                Text { anchors.verticalCenter: parent.verticalCenter; text: row.modelData.size ? Ui.size(row.modelData.size) : ""; color: Ui.soft; font.pixelSize: 13 }
-                                Btn { height: 32; text: "Get"; enabled: store.job.active !== true; onClicked: store.call(store.backend.getRegion(row.modelData.path)) }
-                            }
-                        }
-                    }
-                }
+            RegionList {
+                objectName: "withPhotos"
+                width: parent.width; store: home.store; all: home.filter.trim() !== ""
+                title: "With real photos"
+                note: "You stand inside real 360\u00b0 street photos. The photos come with the map."
+                regions: home.matching(true)
+            }
+            RegionList {
+                objectName: "withoutPhotos"
+                width: parent.width; store: home.store; all: home.filter.trim() !== ""
+                title: "Without photos"
+                note: "The streets are drawn from the map. Nobody has shared enough open photos here yet."
+                regions: home.matching(false)
             }
 
             Text { topPadding: 12; text: "Use a map file"; color: Ui.ink; font.pixelSize: 18; font.weight: Font.DemiBold }
@@ -206,5 +149,14 @@ Item {
                 text: "Map data \u00a9 OpenStreetMap contributors, ODbL. Photos from Panoramax, credited after each guess. Lost on Logos " + (store.backend ? store.backend.appVersion : "")
             }
         }
+    }
+
+    // What is being prepared, or why it failed: always in sight.
+    JobCard {
+        id: job
+        store: home.store
+        anchors.bottom: parent.bottom; anchors.bottomMargin: 16
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: page.width + 24
     }
 }
