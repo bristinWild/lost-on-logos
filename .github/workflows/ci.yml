@@ -65,6 +65,9 @@ jobs:
             echo "build attempt $i failed, retrying"; sleep 20
           done
           exit 1
+      - name: Load it in the Logos host
+        if: runner.os == 'Linux'
+        run: nix build -L .#integration-test --fallback
       - name: Collect
         run: |
           mkdir -p dist
