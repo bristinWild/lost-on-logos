@@ -77,6 +77,12 @@ def main():
     t = time.time()
     rows, groups = db.execute("SELECT num_rows, num_row_groups FROM parquet_file_metadata(?)", [EXPORT]).fetchone()
     print(f"export: {rows:,} photos in {groups} groups", flush=True)
+    # The export is in beta: show its columns, for when they change.
+    for name, kind, *_ in db.execute("DESCRIBE SELECT * FROM read_parquet(?)", [EXPORT]).fetchall():
+        print(f"  {name}: {kind}")
+    if "--columns" in sys.argv:
+        print(db.execute("SELECT assets, providers, instance, bbox, \"pers:interior_orientation\" FROM read_parquet(?) LIMIT 1", [EXPORT]).fetchone())
+        return
     # One pass over the few columns that matter, keeping 360 degree photos that
     # are sharp, open and taken by day; then at most one per ~1 km cell.
     marks = ",".join(f"'{l}'" for l in LICENCES)
