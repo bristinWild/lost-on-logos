@@ -8,6 +8,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHostAddress>
+#include <QHostInfo>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -335,9 +337,18 @@ void LostOnLogosBackend::fetchDirect(const QString &why) {
   readChecksum(url + QStringLiteral(".md5"), 1);
 }
 
-void LostOnLogosBackend::readChecksum(const QString &url, int attempt) {
+void LostOnLogosBackend::readChecksum(const QString &url, int attempt, const QString &ipv4) {
   if (!m_net) m_net = new QNetworkAccessManager(this);
   QNetworkRequest req{QUrl(url)};
+  if (!ipv4.isEmpty()) { // same server, same certificate check, other address
+    QUrl direct(url);
+    const QString host = direct.host();
+    direct.setHost(ipv4);
+    req.setUrl(direct);
+    req.setPeerVerifyName(host);
+    req.setRawHeader("Host", host.toLatin1());
+    req.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+  }
   req.setTransferTimeout(20000);
   req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("LostOnLogos/" LOST_ON_LOGOS_VERSION));
   QNetworkReply *reply = m_net->get(req);
@@ -345,13 +356,20 @@ void LostOnLogosBackend::readChecksum(const QString &url, int attempt) {
   QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, serial, url, attempt] {
     reply->deleteLater();
     if (serial != m_job.serial || !m_job.active) return;
-    // No answer at all (as opposed to "no such file"): often one bad route,
-    // such as IPv6 on a network without it. Worth asking again.
+    // No answer at all (as opposed to "no such file"): Qt may insist on an IPv6
+    // address on a network without IPv6, so ask again over IPv4.
     const bool answered = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isValid();
-    if (!answered && attempt < 5) {
+    if (!answered && attempt < 4) {
       log(url + QStringLiteral(": ") + reply->errorString() + QStringLiteral(", trying again"));
       QTimer::singleShot(attempt * 1000, this, [this, serial, url, attempt] {
-        if (serial == m_job.serial && m_job.active) readChecksum(url, attempt + 1);
+        if (serial != m_job.serial || !m_job.active) return;
+        QHostInfo::lookupHost(QUrl(url).host(), this, [this, serial, url, attempt](const QHostInfo &info) {
+          if (serial != m_job.serial || !m_job.active) return;
+          QString ipv4;
+          for (const QHostAddress &a : info.addresses())
+            if (a.protocol() == QAbstractSocket::IPv4Protocol) { ipv4 = a.toString(); break; }
+          readChecksum(url, attempt + 1, ipv4);
+        });
       });
       return;
     }
