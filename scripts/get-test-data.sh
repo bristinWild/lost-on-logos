@@ -7,9 +7,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/data
 rev="$(sed -n 's|.*aegonmyy/logos-osm/\([0-9a-f]*\)".*|\1|p' flake.nix)"
-curl -fsSL "https://raw.githubusercontent.com/aegonmyy/logos-osm/$rev/module/vendor/x86_64-linux/liblogos_osm.so" -o build/data/liblogos_osm.so
+curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/aegonmyy/logos-osm/$rev/module/vendor/x86_64-linux/liblogos_osm.so" -o build/data/liblogos_osm.so
 for f in monaco north-bayreuth moscow berlin-siegessaeule campo-grande; do
-  curl -fsSL "https://raw.githubusercontent.com/graphhopper/graphhopper/772ddedf264eea2f11d046e94c88236af807ee1c/core/files/$f.osm.gz" -o "build/data/$f.osm.gz"
+  curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/graphhopper/graphhopper/772ddedf264eea2f11d046e94c88236af807ee1c/core/files/$f.osm.gz" -o "build/data/$f.osm.gz"
 done
 python3 - <<'PY'
 import glob, os, osmium
