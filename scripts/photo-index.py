@@ -90,7 +90,7 @@ def main():
         CREATE TABLE pano AS
         SELECT arg_min(p, hash(p.id)) AS p FROM (
             SELECT {{'id': id, 'lon': bbox.xmin, 'lat': bbox.ymin, 'licence': license, 'az': "view:azimuth",
-                     'url': list_filter(assets, a -> list_contains(a.roles, 'data'))[1].href, 'by': list_last(providers).name, 'from': instance.name,
+                     'url': list_filter(assets, lambda a: list_contains(a.roles, 'data'))[1].href, 'by': list_last(providers).name, 'from': instance.name,
                      'bytes': "original_file:size", 'day': strftime(datetime, '%Y-%m-%d')}} AS p
             FROM read_parquet(?)
             WHERE "pers:interior_orientation".field_of_view = 360 AND license IN ({marks})

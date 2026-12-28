@@ -7,6 +7,7 @@ Item {
     property bool ready: false
     property string packId: ""
     property bool daily: false
+    property bool photos: false
 
     Connections {
         target: logos
@@ -16,13 +17,13 @@ Item {
 
     Store { id: store; backend: root.ready ? root.backend : null }
 
-    function play(id, isDaily) {
-        packId = id; daily = isDaily;
-        store.json(store.backend.startGame(id, isDaily), function (g) { game.begin(g); game.visible = true; }, store.fail);
+    function play(id, isDaily, onPhotos) {
+        packId = id; daily = isDaily; photos = onPhotos;
+        store.json(store.backend.startGame(id, isDaily, onPhotos), function (g) { game.begin(g); game.visible = true; }, store.fail);
     }
 
     Rectangle { anchors.fill: parent; color: Ui.paper }
-    HomeScreen { anchors.fill: parent; visible: root.ready && !game.visible; store: store; onPlay: function (id, d) { root.play(id, d); } }
+    HomeScreen { anchors.fill: parent; visible: root.ready && !game.visible; store: store; onPlay: function (id, d, p) { root.play(id, d, p); } }
     GameScreen {
         id: game
         objectName: "game"
@@ -30,7 +31,7 @@ Item {
         visible: false
         store: store
         onLeave: visible = false
-        onAgain: root.play(root.packId, false)
+        onAgain: root.play(root.packId, false, root.photos)
     }
     Text { anchors.centerIn: parent; visible: !root.ready; text: "Starting\u2026"; color: Ui.soft; font.pixelSize: 15 }
 

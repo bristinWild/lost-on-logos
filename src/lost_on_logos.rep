@@ -5,7 +5,8 @@ class LostOnLogos
 {
     PROP(QString appVersion="" READONLY)
 
-    // Maps ready to play: [{id, name, version, source, spots, best, games, today}]
+    // Maps ready to play: [{id, name, version, source, spots, best, games, today,
+    // photos, photosToGet, photosSize, photoBest, photoToday}]
     PROP(QString packsJson="[]" READONLY)
 
     // Every region the osm module knows:
@@ -30,14 +31,18 @@ class LostOnLogos
     SLOT(QString cancelJob())
     SLOT(QString removePack(QString id))
 
-    // JSON {error} or {name, daily, rounds, box, lines, places}: the guess map.
-    SLOT(QString startGame(QString id, bool daily))
+    // Download the 360 degree street photos listed for a map (Panoramax).
+    SLOT(QString getPhotos(QString id))
 
-    // JSON {error} or {round, rounds, total, scene}
+    // Play on photos, or on streets drawn from the map. JSON {error} or
+    // {name, daily, photos, rounds, box, lines, places}: the guess map.
+    SLOT(QString startGame(QString id, bool daily, bool photos))
+
+    // JSON {error} or {round, rounds, total} with scene, or photo {image, az}
     SLOT(QString currentRound())
 
     // JSON {error} or {lat, lon, guessLat, guessLon, distance, score, total,
-    // near, last, results?, best?, record?}
+    // near, credit?, last, results?, best?, record?}
     SLOT(QString guess(double lat, double lon))
 
     SLOT(QString nextRound())

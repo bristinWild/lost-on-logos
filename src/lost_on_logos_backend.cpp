@@ -8,8 +8,11 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QBuffer>
 #include <QHostAddress>
 #include <QHostInfo>
+#include <QImage>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -66,6 +69,8 @@ LostOnLogosBackend::LostOnLogosBackend() {
   m_poll->setInterval(1000);
   m_poll->setSingleShot(true);
   QObject::connect(m_poll, &QTimer::timeout, this, [this] { pollFetch(); });
+  m_photoWorkers.setMaxThreadCount(1);
+  QImageReader::setAllocationLimit(512); // MB; a 360 degree photo is big
   m_stats = readJson(dataDir() + QStringLiteral("/stats.json"));
   publishPacks();
 }
@@ -73,6 +78,7 @@ LostOnLogosBackend::LostOnLogosBackend() {
 LostOnLogosBackend::~LostOnLogosBackend() {
   m_cancel = true;
   if (m_builder.joinable()) m_builder.join();
+  m_photoWorkers.waitForDone();
 }
 
 void LostOnLogosBackend::onContextReady() {
@@ -463,10 +469,141 @@ void LostOnLogosBackend::finishBuild(const QString &error, bool cancelled) {
 QString LostOnLogosBackend::cancelJob() {
   if (!m_job.active) return {};
   m_cancel = true;
+  if (!m_photos.id.isEmpty()) { // keeps nothing half-done
+    QDir(photoDir(m_photos.id)).removeRecursively();
+    m_photos = Photos();
+    failJob({});
+    return {};
+  }
   if (m_builder.joinable() && !m_job.file.isEmpty()) return {}; // finishBuild() reports it
   if (!m_job.osmJob.isEmpty()) osm(QStringLiteral("cancel_job"), {{"job_id", m_job.osmJob}}, [](const QJsonObject &, const QString &) {});
   failJob({});
   return {};
+}
+
+// ── Photos ──────────────────────────────────────────────────────────────────
+
+QJsonArray LostOnLogosBackend::photosFor(const QString &id, const QJsonObject &pack) const {
+  const QString lists = qEnvironmentVariable("LOST_ON_LOGOS_PHOTOS", QStringLiteral(":/photos"));
+  if (!id.startsWith(QLatin1String("file_"))) return readJson(lists + '/' + id + QStringLiteral(".json")).value("photos").toArray();
+  // A map from a file: every listed photo that lies on it.
+  const QJsonArray box = pack.value("map").toObject().value("box").toArray();
+  QJsonArray out;
+  for (const QString &name : QDir(lists).entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name))
+    for (const auto &v : readJson(lists + '/' + name).value("photos").toArray()) {
+      const double lat = v.toObject().value("lat").toDouble(), lon = v.toObject().value("lon").toDouble();
+      if (lon > box.at(0).toDouble() && lat > box.at(1).toDouble() && lon < box.at(2).toDouble() && lat < box.at(3).toDouble()) out.append(v);
+    }
+  return out.size() >= lol::kRounds ? out : QJsonArray();
+}
+
+QJsonArray LostOnLogosBackend::photosHere(const QString &id) const {
+  return readJson(photoDir(id) + QStringLiteral("/photos.json")).value("photos").toArray();
+}
+
+QString LostOnLogosBackend::getPhotos(QString id) {
+  if (m_job.active) return QStringLiteral("Another map is being prepared. Wait for it or cancel it first.");
+  if (id.isEmpty() || id != idFor(id)) return QStringLiteral("Unknown map.");
+  const QJsonObject pack = readJson(packDir(id) + QStringLiteral("/pack.json"));
+  const QJsonArray photos = photosFor(id, pack);
+  if (photos.isEmpty()) return QStringLiteral("There are no photos listed for this map yet.");
+  beginJob(QStringLiteral("photos/") + id, pack.value("name").toString() + QStringLiteral(" photos"));
+  m_photos = Photos();
+  m_photos.id = id, m_photos.todo = photos, m_photos.all = int(photos.size());
+  QDir(photoDir(id)).removeRecursively();
+  if (!QDir().mkpath(photoDir(id))) { m_photos = Photos(); failJob(QStringLiteral("Cannot write to the disk.")); return {}; }
+  nextPhoto();
+  return {};
+}
+
+// One at a time: these servers are run by volunteers and public bodies.
+void LostOnLogosBackend::nextPhoto() {
+  if (m_photos.todo.isEmpty()) {
+    const QString id = m_photos.id;
+    const QJsonArray done = m_photos.done;
+    m_photos = Photos();
+    QSaveFile f(photoDir(id) + QStringLiteral("/photos.json"));
+    if (done.size() < lol::kRounds) {
+      QDir(photoDir(id)).removeRecursively();
+      failJob(QStringLiteral("The photos could not be downloaded. Check your connection and try again."));
+    } else if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(QJsonObject{{"photos", done}}).toJson()) < 0 || !f.commit()) {
+      failJob(QStringLiteral("Could not save the photos - is the disk full?"));
+    } else {
+      m_job.active = false;
+      setJobJson(QStringLiteral("{}"));
+    }
+    publishPacks();
+    return;
+  }
+  const int seen = m_photos.all - int(m_photos.todo.size());
+  setStep(QStringLiteral("Downloading photos from Panoramax"), double(seen) / m_photos.all, QStringLiteral("%1 of %2").arg(seen + 1).arg(m_photos.all));
+
+  const QJsonObject photo = m_photos.todo.first().toObject();
+  auto skip = [this] { m_photos.todo.removeFirst(); m_photos.attempt = 0; ++m_photos.failed; nextPhoto(); };
+  static const QRegularExpression uuid(QStringLiteral("^[0-9a-f-]{36}$"));
+  QUrl url(photo.value("url").toString());
+  const QString base = qEnvironmentVariable("LOST_ON_LOGOS_PANORAMAX"); // tests
+  if (!base.isEmpty()) url = QUrl(base + url.path());
+  if ((url.scheme() != QLatin1String("https") && base.isEmpty()) || !uuid.match(photo.value("id").toString()).hasMatch()) {
+    QTimer::singleShot(0, this, skip);
+    return;
+  }
+  if (!m_net) m_net = new QNetworkAccessManager(this);
+  QNetworkRequest req(url);
+  req.setTransferTimeout(30000);
+  req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("LostOnLogos/" LOST_ON_LOGOS_VERSION " (+https://github.com/bristinWild/lost-on-logos)"));
+  QNetworkReply *reply = m_net->get(req);
+  constexpr qint64 kMost = 16 * 1024 * 1024;
+  QObject::connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 got, qint64) { if (got > kMost) reply->abort(); });
+  const int serial = m_job.serial;
+  QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, serial, photo, skip] {
+    reply->deleteLater();
+    if (serial != m_job.serial || !m_job.active) return;
+    const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (reply->error() == QNetworkReply::NoError && code == 200) { keepPhoto(photo, reply->readAll()); return; }
+    log(reply->url().toString() + QStringLiteral(": ") + reply->errorString());
+    const bool gone = code >= 400 && code < 500 && code != 429;
+    if (gone || ++m_photos.attempt >= 3) { skip(); return; } // taken down, or its server is
+    const int wait = std::clamp(reply->rawHeader("Retry-After").toInt(), 2, 120);
+    QTimer::singleShot(wait * 1000, this, [this, serial] { if (serial == m_job.serial && m_job.active) nextPhoto(); });
+  });
+}
+
+// Checked, brought to the size Basecamp can show, and saved again, which also
+// removes the camera's own notes such as its position.
+void LostOnLogosBackend::keepPhoto(const QJsonObject &photo, const QByteArray &bytes) {
+  const int serial = m_job.serial;
+  const QString file = photoDir(m_photos.id) + '/' + photo.value("id").toString() + QStringLiteral(".jpg");
+  m_photoWorkers.start([this, serial, photo, bytes, file] {
+    QByteArray copy = bytes;
+    QBuffer in(&copy);
+    in.open(QIODevice::ReadOnly);
+    QImageReader reader(&in, "jpeg");
+    const QSize size = reader.size();
+    bool ok = size.width() >= 3000 && size.width() <= 20000 && std::abs(size.width() - 2 * size.height()) <= size.width() / 50;
+    if (ok) {
+      reader.setScaledSize(QSize(4096, 2048));
+      const QImage image = reader.read();
+      QByteArray out;
+      for (int quality : {86, 72, 55}) {
+        out.clear();
+        QBuffer buffer(&out);
+        buffer.open(QIODevice::WriteOnly);
+        if (image.isNull() || !image.save(&buffer, "jpg", quality)) { out.clear(); break; }
+        if (out.size() < 5 * 1024 * 1024) break;
+      }
+      QSaveFile f(file);
+      ok = !out.isEmpty() && f.open(QIODevice::WriteOnly) && f.write(out) == out.size() && f.commit();
+    }
+    QMetaObject::invokeMethod(this, [this, serial, photo, ok, file] {
+      if (serial != m_job.serial || !m_job.active) { QFile::remove(file); return; }
+      m_photos.todo.removeFirst();
+      m_photos.attempt = 0;
+      if (ok) m_photos.done.append(photo);
+      else ++m_photos.failed;
+      nextPhoto();
+    }, Qt::QueuedConnection);
+  });
 }
 
 // ── Packs ───────────────────────────────────────────────────────────────────
@@ -478,6 +615,7 @@ QString LostOnLogosBackend::dataDir() const {
 }
 
 QString LostOnLogosBackend::packDir(const QString &id) const { return dataDir() + QStringLiteral("/packs/") + id; }
+QString LostOnLogosBackend::photoDir(const QString &id) const { return dataDir() + QStringLiteral("/photos/") + id; }
 
 QJsonObject LostOnLogosBackend::readJson(const QString &file) const {
   QFile f(file);
@@ -499,7 +637,13 @@ void LostOnLogosBackend::publishPacks() {
     const QJsonObject p = readJson(dir.filePath(id) + QStringLiteral("/pack.json"));
     if (p.value("format").toInt() != 1) continue;
     const QJsonObject s = m_stats.value("packs").toObject().value(id).toObject();
-    out.append(QJsonObject{{"id", id}, {"name", p.value("name")}, {"version", p.value("version")}, {"source", p.value("source")},
+    const QJsonObject ps = m_stats.value("packs").toObject().value(id + QStringLiteral("+photos")).toObject();
+    const QJsonArray here = photosHere(id), listed = photosFor(id, p);
+    double size = 0;
+    for (const auto &v : listed) size += v.toObject().value("bytes").toDouble();
+    out.append(QJsonObject{{"photos", here.size()}, {"photosToGet", here.isEmpty() ? listed.size() : 0}, {"photosSize", size},
+                           {"photoBest", ps.value("best").toInt()}, {"photoToday", ps.value("daily").toObject().value(today()).toInt(-1)},
+                           {"id", id}, {"name", p.value("name")}, {"version", p.value("version")}, {"source", p.value("source")},
                            {"spots", p.value("spots").toArray().size()}, {"best", s.value("best").toInt()}, {"games", s.value("games").toInt()},
                            {"today", s.value("daily").toObject().value(today()).toInt(-1)}});
   }
@@ -508,8 +652,9 @@ void LostOnLogosBackend::publishPacks() {
 
 QString LostOnLogosBackend::removePack(QString id) {
   if (id.isEmpty() || id != idFor(id)) return QStringLiteral("Unknown map."); // never a path
-  if (m_job.active && idFor(m_job.region) == id) return QStringLiteral("This map is being prepared.");
+  if (m_job.active && (idFor(m_job.region) == id || m_photos.id == id)) return QStringLiteral("This map is being prepared.");
   if (!QDir(packDir(id)).removeRecursively()) return QStringLiteral("Could not remove the map.");
+  QDir(photoDir(id)).removeRecursively();
   if (m_game.id == id) m_game = Game();
   publishPacks();
   publishRegions();
@@ -518,30 +663,55 @@ QString LostOnLogosBackend::removePack(QString id) {
 
 // ── Playing ─────────────────────────────────────────────────────────────────
 
-QString LostOnLogosBackend::startGame(QString id, bool daily) {
+QString LostOnLogosBackend::startGame(QString id, bool daily, bool photos) {
   if (id.isEmpty() || id != idFor(id)) return error(QStringLiteral("Unknown map."));
   const QJsonObject pack = readJson(packDir(id) + QStringLiteral("/pack.json"));
-  const QJsonArray spots = pack.value("spots").toArray();
-  if (pack.value("format").toInt() != 1 || spots.isEmpty()) return error(QStringLiteral("This map is damaged. Remove it and get it again."));
+  const QJsonArray spots = photos ? photosHere(id) : pack.value("spots").toArray();
+  if (pack.value("format").toInt() != 1 || spots.isEmpty())
+    return error(photos ? QStringLiteral("There are no photos for this map yet.") : QStringLiteral("This map is damaged. Remove it and get it again."));
   Game g;
-  g.id = id, g.name = pack.value("name").toString(), g.today = today(), g.daily = daily;
+  g.id = id, g.name = pack.value("name").toString(), g.today = today(), g.daily = daily, g.photos = photos;
   g.diagonal = pack.value("diagonal").toDouble();
   // The daily game: same map version, same day, same places for everybody.
-  const quint64 seed = daily ? lol::seedFrom((pack.value("region").toString() + '|' + pack.value("version").toString() + '|' + g.today).toStdString())
+  const quint64 seed = daily ? lol::seedFrom((pack.value("region").toString() + '|' + (photos ? QStringLiteral("photos") : pack.value("version").toString()) + '|' + g.today).toStdString())
                              : QRandomGenerator::system()->generate64();
   g.spots = lol::pickSpots(seed, int(spots.size()));
-  for (int s : g.spots) g.truth.append(spots.at(s));
-  m_game = g;
   const QJsonObject map = pack.value("map").toObject();
-  return compact(QJsonObject{{"name", g.name}, {"daily", daily}, {"rounds", int(g.spots.size())}, {"box", map.value("box")},
+  const QJsonArray places = map.value("places").toArray();
+  for (int s : g.spots) {
+    QJsonObject t = spots.at(s).toObject();
+    if (photos) { // photos come without a place name: the closest on the map
+      double best = 1e12;
+      for (const auto &v : places) {
+        const QJsonArray at = v.toObject().value("at").toArray();
+        const double d = lol::distanceM(t.value("lat").toDouble(), t.value("lon").toDouble(), at.at(1).toDouble() / 1e5, at.at(0).toDouble() / 1e5);
+        if (d < best) best = d, t.insert("near", v.toObject().value("n"));
+      }
+      if (!t.contains("near")) t.insert("near", g.name);
+    }
+    g.truth.append(t);
+  }
+  m_game = g;
+  return compact(QJsonObject{{"name", g.name}, {"daily", daily}, {"photos", photos}, {"rounds", int(g.spots.size())}, {"box", map.value("box")},
                              {"lines", map.value("lines")}, {"places", map.value("places")}});
 }
 
 QString LostOnLogosBackend::currentRound() {
   if (m_game.round >= m_game.spots.size()) return error(QStringLiteral("No game is running."));
+  QJsonObject r{{"round", int(m_game.round) + 1}, {"rounds", int(m_game.spots.size())}, {"total", m_game.total}};
+  if (m_game.photos) {
+    // Only the pixels and the compass: who took it, and where, come with the
+    // answer. (Saving it again dropped the position in the file itself.)
+    const QJsonObject t = m_game.truth.at(int(m_game.round)).toObject();
+    QFile f(photoDir(m_game.id) + '/' + t.value("id").toString() + QStringLiteral(".jpg"));
+    if (!f.open(QIODevice::ReadOnly)) return error(QStringLiteral("A photo is missing. Remove this map and get it again."));
+    r.insert("photo", QJsonObject{{"image", QString(QStringLiteral("data:image/jpeg;base64,") + QString::fromLatin1(f.readAll().toBase64()))}, {"az", t.value("az")}});
+    return compact(r);
+  }
   const QJsonObject scene = readJson(packDir(m_game.id) + QStringLiteral("/spot-%1.json").arg(m_game.spots[m_game.round]));
   if (scene.isEmpty()) return error(QStringLiteral("This map is damaged. Remove it and get it again."));
-  return compact(QJsonObject{{"round", int(m_game.round) + 1}, {"rounds", int(m_game.spots.size())}, {"total", m_game.total}, {"scene", scene}});
+  r.insert("scene", scene);
+  return compact(r);
 }
 
 QString LostOnLogosBackend::guess(double lat, double lon) {
@@ -556,9 +726,12 @@ QString LostOnLogosBackend::guess(double lat, double lon) {
   const bool last = m_game.round + 1 == m_game.spots.size();
   QJsonObject r{{"lat", t.value("lat")}, {"lon", t.value("lon")}, {"guessLat", lat}, {"guessLon", lon}, {"distance", std::round(d)},
                 {"score", score}, {"total", m_game.total}, {"near", t.value("near")}, {"last", last}};
+  if (m_game.photos) {
+    r.insert("credit", QJsonObject{{"by", t.value("by")}, {"licence", t.value("licence")}, {"from", t.value("from")}, {"day", t.value("day")}});
+  }
   m_game.results.append(r);
   if (last) {
-    QJsonObject packs = m_stats.value("packs").toObject(), s = packs.value(m_game.id).toObject(), days = s.value("daily").toObject();
+    QJsonObject packs = m_stats.value("packs").toObject(), s = packs.value(m_game.scores()).toObject(), days = s.value("daily").toObject();
     const int best = s.value("best").toInt();
     r.insert("record", m_game.total > best);
     s.insert("best", std::max(best, m_game.total));
@@ -568,7 +741,7 @@ QString LostOnLogosBackend::guess(double lat, double lon) {
       while (days.size() > 60) days.erase(days.begin()); // oldest first
       s.insert("daily", days);
     }
-    packs.insert(m_game.id, s);
+    packs.insert(m_game.scores(), s);
     m_stats.insert("packs", packs);
     saveStats();
     publishPacks();

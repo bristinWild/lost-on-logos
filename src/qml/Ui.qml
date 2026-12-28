@@ -23,5 +23,8 @@ QtObject {
         return m < 10000 ? (m / 1000).toFixed(1) + " km" : thousands(m / 1000) + " km";
     }
     function size(b) { return b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB"; }
+    function licence(l) {
+        return ({ "CC-BY-SA-4.0": "CC BY-SA 4.0", "CC-BY-4.0": "CC BY 4.0", "CC0-1.0": "CC0", "etalab-2.0": "Licence Ouverte 2.0" })[l] || l || "";
+    }
     function date(v) { return /^\d{8}$/.test(v || "") ? v.substr(0, 4) + "-" + v.substr(4, 2) + "-" + v.substr(6, 2) : (v || ""); }
 }

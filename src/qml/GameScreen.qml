@@ -19,7 +19,7 @@ Item {
     function begin(g) { info = g; summary = false; loadRound(); }
     function loadRound() {
         result = null; pin = null; mapOpen = false; waiting = true;
-        store.json(store.backend.currentRound(), function (r) { game.waiting = false; game.round = r; guessMap.fit(); street.forceActiveFocus(); },
+        store.json(store.backend.currentRound(), function (r) { game.waiting = false; game.round = r; guessMap.fit(); game.street.forceActiveFocus(); },
                    function (e) { game.waiting = false; store.fail(e); game.leave(); });
     }
     function send() {
@@ -35,12 +35,24 @@ Item {
         store.call(store.backend.nextRound(), function () { game.loadRound(); });
     }
 
+    // The street: a photo, or drawn from the map.
+    readonly property bool onPhotos: info !== null && info.photos === true
+    readonly property var street: onPhotos ? photoView : drawnView
+    PhotoView {
+        id: photoView
+        objectName: "photo"
+        anchors.fill: parent
+        visible: game.onPhotos
+        focus: game.onPhotos
+        photo: game.visible && game.round && game.round.photo ? game.round.photo : null
+    }
     StreetView {
-        id: street
+        id: drawnView
         objectName: "street"
         anchors.fill: parent
-        focus: true
-        scene: game.round ? game.round.scene : null
+        visible: !game.onPhotos
+        focus: !game.onPhotos
+        scene: game.round && game.round.scene ? game.round.scene : null
     }
 
     // ── Status, top left ──
@@ -69,7 +81,7 @@ Item {
             Text {
                 required property int index
                 required property string modelData
-                readonly property real off: ((index * 45 - street.headingNow + 540) % 360) - 180
+                readonly property real off: ((index * 45 - game.street.headingNow + 540) % 360) - 180
                 x: 100 + off * 1.6 - width / 2; anchors.verticalCenter: parent.verticalCenter
                 visible: Math.abs(off) < 62
                 text: modelData; color: modelData === "N" ? "#ff9b7f" : "#ffffff"
@@ -81,8 +93,8 @@ Item {
         anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 16
         spacing: 8
         visible: !game.result
-        Btn { objectName: "walk"; text: "\u2191  Walk"; enabled: street.canGo; onClicked: { street.go(9); street.forceActiveFocus(); } }
-        Btn { text: "Back to start"; visible: street.walked; onClicked: { street.home(); street.walked = false; street.forceActiveFocus(); } }
+        Btn { objectName: "walk"; text: "\u2191  Walk"; visible: !game.onPhotos; enabled: drawnView.canGo; onClicked: { drawnView.go(9); game.street.forceActiveFocus(); } }
+        Btn { text: "Back to start"; visible: drawnView.walked && !game.onPhotos; onClicked: { drawnView.home(); drawnView.walked = false; game.street.forceActiveFocus(); } }
     }
 
     // ── The guess ──
@@ -165,6 +177,14 @@ Item {
                     width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
                     text: !game.result ? "" : "Your guess was " + Ui.distance(game.result.distance) + " away. You were in " + game.result.near + "."
                     color: Ui.soft; font.pixelSize: 15
+                }
+                Text {
+                    objectName: "credit"
+                    visible: !game.summary && game.result !== null && !!game.result.credit
+                    width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
+                    readonly property var c: game.result && game.result.credit ? game.result.credit : ({})
+                    text: "Photo: " + (c.by || "") + ", " + Ui.licence(c.licence) + ", from Panoramax (" + (c.from || "") + "), " + (c.day || "") + ". Resized."
+                    textFormat: Text.PlainText; color: Ui.soft; font.pixelSize: 12
                 }
                 Row {
                     visible: game.summary

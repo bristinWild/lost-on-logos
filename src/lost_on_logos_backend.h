@@ -7,6 +7,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QThreadPool>
 #include <QString>
 
 #include "logos_ui_plugin_context.h"
@@ -20,7 +21,8 @@ class QTimer;
  *
  * Maps come from the `osm` module (github.com/aegonmyy/logos-osm): it knows the
  * regions, reads the on-chain registry, downloads a map from Logos Storage and
- * verifies its checksum. The engine (lib/lol_core) then turns the map into a
+ * verifies its checksum. Street photos are optional and come from Panoramax
+ * (panoramax.fr), an open, federated photo commons. The engine (lib/lol_core) then turns the map into a
  * game pack once, on a worker thread; games are played from the pack, offline.
  *
  * The current game lives here, not in the view, so the view never holds an
@@ -36,7 +38,8 @@ public:
   QString importFile(QString file, QString name) override;
   QString cancelJob() override;
   QString removePack(QString id) override;
-  QString startGame(QString id, bool daily) override;
+  QString getPhotos(QString id) override;
+  QString startGame(QString id, bool daily, bool photos) override;
   QString currentRound() override;
   QString guess(double lat, double lon) override;
   QString nextRound() override;
@@ -76,8 +79,16 @@ private:
   void build();
   void finishBuild(const QString &error, bool cancelled);
 
+  // Photos: which exist (src/photos, chosen by scripts/photo-index.py), which
+  // are here, and fetching the rest.
+  QJsonArray photosFor(const QString &id, const QJsonObject &pack) const;
+  QJsonArray photosHere(const QString &id) const;
+  void nextPhoto();
+  void keepPhoto(const QJsonObject &photo, const QByteArray &bytes);
+
   QString dataDir() const;
   QString packDir(const QString &id) const;
+  QString photoDir(const QString &id) const;
   QJsonObject readJson(const QString &file) const;
   void saveStats();
 
@@ -88,12 +99,19 @@ private:
   QNetworkAccessManager *m_net = nullptr;
   std::thread m_builder;
   std::atomic<bool> m_cancel{false};
+  QThreadPool m_photoWorkers;
+  struct Photos {
+    QString id;
+    QJsonArray todo, done;
+    int all = 0, failed = 0, attempt = 0;
+  } m_photos;
 
   QJsonObject m_stats; // {packs: {id: {best, games, daily: {date: score}}}}
 
   struct Game {
     QString id, name, today;
-    bool daily = false, guessed = false;
+    bool daily = false, photos = false, guessed = false;
+    QString scores() const { return photos ? id + QStringLiteral("+photos") : id; }
     double diagonal = 0;
     std::vector<int> spots;
     size_t round = 0;

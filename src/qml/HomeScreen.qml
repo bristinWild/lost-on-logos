@@ -4,7 +4,7 @@ import QtQuick
 Item {
     id: home
     property var store: null
-    signal play(string id, bool daily)
+    signal play(string id, bool daily, bool photos)
     property string filter: ""
     property string removing: ""
 
@@ -79,23 +79,26 @@ Item {
                 Rectangle {
                     id: pack
                     required property var modelData
-                    width: page.width; height: 74; radius: Ui.radius; color: Ui.card; border.color: Ui.line
+                    width: page.width; height: more.visible ? 122 : 74; radius: Ui.radius; color: Ui.card; border.color: Ui.line
+                    readonly property bool photos: modelData.photos > 0
                     Column {
-                        x: 16; anchors.verticalCenter: parent.verticalCenter; spacing: 4
+                        x: 16; y: 37 - height / 2; spacing: 4
                         width: parent.width - buttons.width - 44
                         Text { width: parent.width; elide: Text.ElideRight; text: pack.modelData.name; color: Ui.ink; font.pixelSize: 16; font.weight: Font.DemiBold }
                         Text {
                             width: parent.width; elide: Text.ElideRight; color: Ui.soft; font.pixelSize: 13
-                            text: pack.modelData.spots + " places"
-                                  + (pack.modelData.games ? " \u00b7 best " + Ui.thousands(pack.modelData.best) : "")
-                                  + (pack.modelData.today >= 0 ? " \u00b7 today " + Ui.thousands(pack.modelData.today) : "")
+                            readonly property int best: pack.photos ? pack.modelData.photoBest : pack.modelData.best
+                            readonly property int today: pack.photos ? pack.modelData.photoToday : pack.modelData.today
+                            text: (pack.photos ? pack.modelData.photos + " photos" : pack.modelData.spots + " places")
+                                  + (best > 0 ? " \u00b7 best " + Ui.thousands(best) : "")
+                                  + (today >= 0 ? " \u00b7 today " + Ui.thousands(today) : "")
                                   + (pack.modelData.version ? " \u00b7 map of " + Ui.date(pack.modelData.version) : "")
                                   + (pack.modelData.source ? " from " + pack.modelData.source : "")
                         }
                     }
                     Row {
                         id: buttons
-                        anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+                        anchors.right: parent.right; anchors.rightMargin: 14; y: 37 - height / 2
                         spacing: 8
                         Btn {
                             visible: home.removing !== pack.modelData.id
@@ -106,8 +109,28 @@ Item {
                             text: "Really remove?"
                             onClicked: { home.removing = ""; store.call(store.backend.removePack(pack.modelData.id)); }
                         }
-                        Btn { text: "Daily"; onClicked: home.play(pack.modelData.id, true) }
-                        Btn { objectName: "play"; solid: true; text: "Play"; onClicked: home.play(pack.modelData.id, false) }
+                        Btn { text: "Daily"; onClicked: home.play(pack.modelData.id, true, pack.photos) }
+                        Btn { objectName: "play"; solid: true; text: "Play"; onClicked: home.play(pack.modelData.id, false, pack.photos) }
+                    }
+                    Item {
+                        id: more
+                        visible: pack.photos || pack.modelData.photosToGet > 0
+                        x: 16; y: 74; width: parent.width - 30; height: 36
+                        Rectangle { y: -4; width: parent.width; height: 1; color: Ui.line }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 4
+                            width: parent.width - moreButton.width - 12; elide: Text.ElideRight
+                            text: pack.photos ? "Playing on real 360\u00b0 photos" : pack.modelData.photosToGet + " real 360\u00b0 street photos, " + Ui.size(pack.modelData.photosSize) + ", from Panoramax"
+                            color: Ui.soft; font.pixelSize: 13
+                        }
+                        Btn {
+                            id: moreButton
+                            objectName: "photos"
+                            height: 30; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 4
+                            text: pack.photos ? "Play drawn streets" : "Get photos"
+                            enabled: pack.photos || store.job.active !== true
+                            onClicked: pack.photos ? home.play(pack.modelData.id, false, false) : store.call(store.backend.getPhotos(pack.modelData.id))
+                        }
                     }
                 }
             }
@@ -180,7 +203,7 @@ Item {
             }
             Text {
                 topPadding: 16; width: parent.width; wrapMode: Text.Wrap; color: Ui.soft; font.pixelSize: 12
-                text: "Map data \u00a9 OpenStreetMap contributors, ODbL. Lost on Logos " + (store.backend ? store.backend.appVersion : "")
+                text: "Map data \u00a9 OpenStreetMap contributors, ODbL. Photos from Panoramax, credited after each guess. Lost on Logos " + (store.backend ? store.backend.appVersion : "")
             }
         }
     }
