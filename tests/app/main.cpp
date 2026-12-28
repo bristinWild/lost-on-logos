@@ -196,7 +196,7 @@ int main(int argc, char **argv) {
   backend->getRegion("denmark");
   check(until(idle) && packs().size() == 2 && packs()[0].toObject().value("source") == "Geofabrik", "registered but no longer stored: Geofabrik takes over");
   backend->getRegion("austria");
-  check(until(idle) && packs().size() == 3, "not registered: Geofabrik");
+  check(until(idle) && packs().size() == 3, "not registered: Geofabrik, through its redirect");
   backend->getRegion("belgium");
   check(until(idle) && job().value("error").toString() != "" && packs().size() == 3, "wrong bytes are refused");
   shot("2-failed-download");

@@ -29,6 +29,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         p = self.path
         if p.startswith("/api/storage/v1/data"):
             return self.reply(200, data) if "/zStored" in p else self.reply(200, b'{"content":[]}') if p.split("?")[0].endswith("/data") else self.reply(404)
+        if "austria" in p and "/moved/" not in p:  # Geofabrik redirects some regions
+            self.send_response(301)
+            self.send_header("Location", "/moved" + p)
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
         if "poland" in p: return self.reply(404)
         if p.endswith(".md5"): return self.reply(200, (("f" * 32 if "belgium" in p else md5) + "  x.osm.pbf\n").encode())
         if p.endswith(".osm.pbf"): return self.reply(200, data)

@@ -306,7 +306,10 @@ void LostOnLogosBackend::pollFetch() {
       if (!m_job.direct) fetchDirect(QStringLiteral("no Logos Storage node is serving it right now"));
       else if (why.contains(QStringLiteral("checksum")))
         failJob(QStringLiteral("The file that arrived does not match its checksum, so it was not used. Try again later."));
-      else failJob(QStringLiteral("The download failed: ") + why);
+      else if (++m_job.retries <= 3) {
+        const int again = m_job.serial;
+        QTimer::singleShot(2000, this, [this, again] { if (again == m_job.serial && m_job.active) fetch(QStringLiteral("none"), m_job.md5); });
+      } else failJob(QStringLiteral("The download failed: ") + why);
     } else if (state == QLatin1String("cancelled")) {
       failJob({});
     } else {
@@ -337,7 +340,7 @@ void LostOnLogosBackend::fetchDirect(const QString &why) {
   readChecksum(url + QStringLiteral(".md5"), 1);
 }
 
-void LostOnLogosBackend::readChecksum(const QString &url, int attempt, const QString &ipv4) {
+void LostOnLogosBackend::readChecksum(const QString &url, int attempt, const QString &ipv4, int hops) {
   if (!m_net) m_net = new QNetworkAccessManager(this);
   QNetworkRequest req{QUrl(url)};
   if (!ipv4.isEmpty()) { // same server, same certificate check, other address
@@ -349,13 +352,23 @@ void LostOnLogosBackend::readChecksum(const QString &url, int attempt, const QSt
     req.setRawHeader("Host", host.toLatin1());
     req.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
   }
-  req.setTransferTimeout(20000);
+  req.setTransferTimeout(8000);
+  req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
   req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("LostOnLogos/" LOST_ON_LOGOS_VERSION));
   QNetworkReply *reply = m_net->get(req);
   const int serial = m_job.serial;
-  QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, serial, url, attempt] {
+  QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, serial, url, attempt, ipv4, hops] {
     reply->deleteLater();
     if (serial != m_job.serial || !m_job.active) return;
+    // Followed by hand, to stay with a server that answers. Same site only.
+    const QUrl moved = reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
+    if (!moved.isEmpty() && hops < 5) {
+      const QUrl to = QUrl(url).resolved(moved);
+      if (to.host() == QUrl(url).host() && to.scheme() == QUrl(url).scheme()) {
+        readChecksum(to.toString(), attempt, ipv4, hops + 1);
+        return;
+      }
+    }
     // No answer at all (as opposed to "no such file"): one of the site's servers
     // may be refusing, or its IPv6 address unreachable from here. Try each IPv4
     // address in turn.
@@ -385,6 +398,7 @@ void LostOnLogosBackend::readChecksum(const QString &url, int attempt, const QSt
     }
     if (const auto date = reply->header(QNetworkRequest::LastModifiedHeader).toDateTime(); date.isValid())
       m_job.version = date.toUTC().toString(QStringLiteral("yyyyMMdd"));
+    m_job.md5 = md5;
     fetch(QStringLiteral("none"), md5); // no CID: osm goes to Geofabrik
   });
 }

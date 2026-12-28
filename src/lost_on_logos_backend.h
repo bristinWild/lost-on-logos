@@ -61,6 +61,8 @@ private:
     QString region, name, version, source, osmJob, file;
     bool ownFile = false; // downloaded by us: delete after building
     int misses = 0;
+    int retries = 0;      // of the direct download
+    QString md5;          // what the direct download must match
     bool direct = false;  // second attempt, straight from Geofabrik
   };
   void beginJob(const QString &region, const QString &name);
@@ -69,7 +71,7 @@ private:
   void lookUp();
   void fetch(const QString &cid, const QString &md5);
   void fetchDirect(const QString &why);
-  void readChecksum(const QString &url, int attempt, const QString &ipv4 = {});
+  void readChecksum(const QString &url, int attempt, const QString &ipv4 = {}, int hops = 0);
   void pollFetch();
   void build();
   void finishBuild(const QString &error, bool cancelled);
