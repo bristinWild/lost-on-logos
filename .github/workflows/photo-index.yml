@@ -1,0 +1,21 @@
+name: Photo list
+
+# Rebuilds src/photos from Panoramax's weekly export. Run by hand; the result
+# is an artifact to look at and commit.
+on:
+  workflow_dispatch:
+  push:
+    branches: [photos]
+    paths: [scripts/photo-index.py]
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --break-system-packages duckdb
+      - run: ./scripts/photo-index.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photos
+          path: src/photos
